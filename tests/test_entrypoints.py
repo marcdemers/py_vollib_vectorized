@@ -15,7 +15,7 @@ from py_vollib_vectorized.api import get_all_greeks, price_dataframe
 
 class Test(TestCase):
     def setUp(self) -> None:
-        with open("test_data_py_vollib.json", "rb") as f:
+        with open(Path(__file__).parent / "test_data_py_vollib.json", "rb") as f:
             d = json.load(f)
             self.test_df = pd.DataFrame(d["data"], index=d["index"], columns=d["columns"])
             self.test_df_calls = self.test_df.copy()
@@ -154,6 +154,16 @@ class Test(TestCase):
         self.assertIsNone(assert_array_almost_equal(greeks_dataframe["delta"], self.test_df_puts["PD"]))
         self.assertIsNone(assert_array_almost_equal(greeks_dataframe["gamma"], self.test_df_puts["PG"]))
         self.assertIsNone(assert_array_almost_equal(greeks_dataframe["vega"], self.test_df_puts["PV"] * .01, decimal=3))
+
+    def test_api_get_all_greeks_as_json(self):
+        contract = dict(flag=["c", "p"], S=95, K=[100, 90], t=.2, r=.2, sigma=.2)
+
+        greeks_json = json.loads(get_all_greeks(**contract, return_as="json"))
+        greeks_dict = get_all_greeks(**contract, return_as="dict")
+
+        self.assertEqual(list(greeks_json), ["delta", "gamma", "theta", "rho", "vega"])
+        for greek, values in greeks_dict.items():
+            self.assertEqual(greeks_json[greek], values.tolist())
 
     def test_api_price_dataframe(self):
         for model in ["black", "black_scholes", "black_scholes_merton"]:

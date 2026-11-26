@@ -2,8 +2,8 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from py_vollib.helpers.constants import FLOAT_MAX, MINUS_FLOAT_MAX
-from py_vollib.helpers.exceptions import PriceIsAboveMaximum, PriceIsBelowIntrinsic
+from vollib.helpers.constants import FLOAT_MAX, MINUS_FLOAT_MAX
+from vollib.helpers.exceptions import PriceIsAboveMaximum, PriceIsBelowIntrinsic
 
 binary_flag = {'c': 1, 'p': -1, 1: 1, -1: -1, '1': 1, '-1': -1}
 

@@ -20,6 +20,7 @@ def vectorized_black(flag, F, K, t, r, sigma, *, return_as="dataframe", dtype=np
     :param return_as: To return as a :obj:`pd.Series` object, use "series". To return as a :obj:`pd.DataFrame` object, use "dataframe". Any other value will return a :obj:`numpy.array` object.
     :param dtype: Data type.
     :return: The price of the option.
+
     >>> import vollib.black
     >>> import py_vollib_vectorized
     >>> flag = ['c', 'p']
@@ -59,6 +60,7 @@ def vectorized_black_scholes(flag, S, K, t, r, sigma, *, return_as="dataframe", 
     :param return_as: To return as a :obj:`pd.Series` object, use "series". To return as a :obj:`pd.DataFrame` object, use "dataframe". Any other value will return a :obj:`numpy.array` object.
     :param dtype: Data type.
     :return: The price of the option.
+
     >>> import vollib.black_scholes
     >>> import py_vollib_vectorized
     >>> flag = ['c', 'p']
@@ -99,6 +101,7 @@ def vectorized_black_scholes_merton(flag, S, K, t, r, sigma, q, *, return_as="da
     :param return_as: To return as a :obj:`pd.Series` object, use "series". To return as a :obj:`pd.DataFrame` object, use "dataframe". Any other value will return a :obj:`numpy.array` object.
     :param dtype: Data type.
     :return: The price of the option.
+
     >>> import vollib.black_scholes_merton
     >>> import py_vollib_vectorized
     >>> flag = ['c', 'p']

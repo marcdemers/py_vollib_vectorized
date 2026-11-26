@@ -27,6 +27,7 @@ def vectorized_implied_volatility(price, S, K, t, r, flag, q=None, *, on_error="
     :param dtype: Data type.
     :param kwargs: Other keyword arguments are ignored.
     :return: :obj:`pd.Series`, :obj:`pd.DataFrame` or :obj:`numpy.array` object containing the implied volatility for each contract. It is NaN for a price outside those bounds, for a time to expiration, underlying price or strike that is not positive, and for missing inputs.
+
     >>> import vollib.black_scholes_merton.implied_volatility
     >>> import py_vollib_vectorized
     >>> price = 0.10
@@ -110,6 +111,7 @@ def vectorized_implied_volatility_black(price, F, K, r, t, flag, *, on_error="wa
     :param dtype: Data type.
     :param kwargs: Other keyword arguments are ignored.
     :return: :obj:`pd.Series`, :obj:`pd.DataFrame` or :obj:`numpy.array` object containing the implied volatility for each contract. It is NaN for a price outside those bounds, for a time to expiration, underlying price or strike that is not positive, and for missing inputs.
+
     >>> import vollib.black.implied_volatility
     >>> import py_vollib_vectorized
     >>> price = 0.10

@@ -1,0 +1,65 @@
+:github_url: https://github.com/marcdemers/py_vollib_vectorized
+
+Development
+===========
+
+The library holds two implementations of the same calculations.
+The pandas API runs `numba` kernels, which are in ``py_vollib_vectorized/``.
+The Polars expressions run a plugin written in Rust, which is in ``src/``. `maturin <https://www.maturin.rs>`_ compiles it into the module ``py_vollib_vectorized._internal``.
+
+Building and testing
+--------------------
+
+With a `Rust toolchain <https://rustup.rs>`_ installed, build the plugin into the source tree and run the tests:
+
+.. code-block:: none
+
+    pip install maturin
+    maturin develop --release --extras test
+    pytest
+
+``rust-toolchain.toml`` names the version of Rust that `rustup` uses in the repository.
+The first build compiles Polars, which takes ten minutes or more.
+Run ``maturin develop --release`` again after a change to the Rust sources.
+
+These are the checks of the continuous integration, which also runs the tests on the wheels it builds:
+
+.. code-block:: none
+
+    ruff check py_vollib_vectorized tests benchmark docs
+    cargo fmt --check
+    cargo clippy --all-targets --locked -- -D warnings
+    python -m sphinx -W -b html docs docs/_build/html
+
+The last one builds this documentation, and needs the packages of ``docs/requirements.txt``.
+
+The plugin
+----------
+
+Each expression has two halves, which share the name of a symbol:
+
+* In ``src/``, a function marked ``#[polars_expr]``, such as ``pl_delta`` in ``src/greeks.rs``. It receives the inputs of the expression as Polars Series, and its keyword arguments.
+* In ``py_vollib_vectorized/polars/``, a subclass of ``PluginFunction`` that names the symbol and the column that the expression returns, and a documented function that calls it. ``PluginFunction.pl_plugin`` registers the expression with ``polars.plugins.register_plugin_function``.
+
+``src/utils.rs`` is what the expressions share. It checks and casts the inputs, reads the flags, repeats the scalars, leaves out the contracts that have a null input, and splits the contracts over the thread pool of Polars for ``parallel=True``.
+
+``src/models.rs``, ``src/implied_volatility.rs``, ``src/greeks.rs`` and ``src/lets_be_rational/`` are ports of the `numba` kernels.
+They keep the order of the floating point operations of the kernels, so that both implementations return the same numbers.
+``tests/test_polars_values.py`` compares the two exactly: a change to a kernel has to be made in both.
+
+Releasing
+---------
+
+The version of the library is the one in ``Cargo.toml``. ``__version__`` is the version of the installed package, which `maturin` takes from there, and the documentation reads the same file.
+
+1. Set the version in ``Cargo.toml``, run ``cargo update --workspace`` so that ``Cargo.lock`` records it, and describe the release in ``CHANGELOG.md``.
+2. Push a tag that is the version, with or without a leading ``v``: ``1.0.0`` or ``v1.0.0``.
+
+For a tag, the workflow ``.github/workflows/ci.yml`` builds the source distribution and one wheel per platform, tests them, and publishes them to PyPI.
+It publishes as a `trusted publisher <https://docs.pypi.org/trusted-publishers/>`_, which is set up once on PyPI for the workflow file ``ci.yml`` and the GitHub environment ``pypi``.
+
+The benchmark
+-------------
+
+``python benchmark/benchmark.py`` measures the times of :doc:`benchmarking` and writes the table and the figure into ``docs/_static``.
+It takes about 20 minutes, and needs `polars`, `matplotlib`, `seaborn` and `tabulate`.

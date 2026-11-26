@@ -23,6 +23,7 @@ def delta(flag, S, K, t, r, sigma, q=None, *, model="black_scholes", return_as="
     :param return_as: To return as a :obj:`pd.Series` object, use "series". To return as a :obj:`pd.DataFrame` object, use "dataframe". Any other value will return a :obj:`numpy.array` object.
     :param dtype: Data type.
     :return: :obj:`pd.Series`, :obj:`pd.DataFrame` or :obj:`numpy.array` object containing the delta for each contract.
+
     >>> import vollib.black_scholes.greeks.numerical
     >>> import py_vollib_vectorized
     >>> flag = ['c', 'p']
@@ -55,6 +56,7 @@ def theta(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", return_as=
     :param return_as: To return as a :obj:`pd.Series` object, use "series". To return as a :obj:`pd.DataFrame` object, use "dataframe". Any other value will return a :obj:`numpy.array` object.
     :param dtype: Data type.
     :return: :obj:`pd.Series`, :obj:`pd.DataFrame` or :obj:`numpy.array` object containing the theta for each contract.
+
     >>> import vollib.black_scholes.greeks.numerical
     >>> import py_vollib_vectorized
     >>> flag = ['c', 'p']
@@ -87,6 +89,7 @@ def vega(flag, S, K, t, r, sigma, q=None, *, model="black_scholes", return_as="d
     :param return_as: To return as a :obj:`pd.Series` object, use "series". To return as a :obj:`pd.DataFrame` object, use "dataframe". Any other value will return a :obj:`numpy.array` object.
     :param dtype: Data type.
     :return: :obj:`pd.Series`, :obj:`pd.DataFrame` or :obj:`numpy.array` object containing the vega for each contract.
+
     >>> import vollib.black_scholes.greeks.numerical
     >>> import py_vollib_vectorized
     >>> flag = ['c', 'p']
@@ -119,6 +122,7 @@ def rho(flag, S, K, t, r, sigma, q=None, *, model="black_scholes", return_as="da
     :param return_as: To return as a :obj:`pd.Series` object, use "series". To return as a :obj:`pd.DataFrame` object, use "dataframe". Any other value will return a :obj:`numpy.array` object.
     :param dtype: Data type.
     :return: :obj:`pd.Series`, :obj:`pd.DataFrame` or :obj:`numpy.array` object containing the rho for each contract.
+
     >>> import vollib.black_scholes.greeks.numerical
     >>> import py_vollib_vectorized
     >>> flag = ['c', 'p']
@@ -155,6 +159,7 @@ def gamma(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", return_as=
     :param return_as: To return as a :obj:`pd.Series` object, use "series". To return as a :obj:`pd.DataFrame` object, use "dataframe". Any other value will return a :obj:`numpy.array` object.
     :param dtype: Data type.
     :return: :obj:`pd.Series`, :obj:`pd.DataFrame` or :obj:`numpy.array` object containing the gamma for each contract.
+
     >>> import vollib.black_scholes.greeks.numerical
     >>> import py_vollib_vectorized
     >>> flag = ['c', 'p']

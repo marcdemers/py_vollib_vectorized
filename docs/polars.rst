@@ -1,0 +1,270 @@
+:github_url: https://github.com/marcdemers/py_vollib_vectorized
+
+Polars
+======
+
+:obj:`py_vollib_vectorized.polars` prices option contracts in `Polars <https://pola.rs>`_ frames.
+Its functions take columns and return expressions.
+Polars evaluates them in a compiled plugin, wherever it evaluates expressions: on a :obj:`polars.DataFrame` or a :obj:`polars.LazyFrame`, on the in-memory and the streaming engine, in ``select``, ``with_columns``, ``filter``, ``group_by`` and ``over``.
+
+The plugin is a port of the `numba` kernels behind the pandas functions of this library, and the expressions return the same numbers as those functions.
+
+Installation
+------------
+
+Polars is an optional dependency. Install it together with the library:
+
+.. code-block:: none
+
+    pip install "py_vollib_vectorized[polars]"
+
+Polars 1.0 and later are supported.
+``import py_vollib_vectorized`` does not import Polars.
+Without Polars, ``import py_vollib_vectorized.polars`` raises an :obj:`ImportError` that shows the command above.
+Like ``import py_vollib_vectorized``, it patches `vollib` (see :doc:`quick_start`).
+
+Expressions
+-----------
+
+The functions have the names of the pandas functions without the ``vectorized_`` prefix, and take the contract fields in the same order.
+``all_greeks`` is the counterpart of ``get_all_greeks``.
+
+.. code-block:: python
+
+    >>> import polars as pl
+    >>> import py_vollib_vectorized.polars as pvp
+    >>> df = pl.DataFrame({
+    ...     "flag": ["c", "p"],  # 'c' for call, 'p' for put
+    ...     "S": [95.0, 95.0],  # price of the underlying
+    ...     "K": [100.0, 90.0],  # strike
+    ...     "t": [0.2, 0.2],  # annualized time to expiration
+    ...     "r": [0.2, 0.2],  # interest-free rate
+    ...     "sigma": [0.2, 0.2],  # implied volatility
+    ... })
+    >>> priced = df.with_columns(pvp.black_scholes("flag", "S", "K", "t", "r", "sigma"))
+    >>> priced.columns
+    ['flag', 'S', 'K', 't', 'r', 'sigma', 'Price']
+    >>> priced["Price"].round(6).to_list()
+    [2.895588, 0.611094]
+
+The implied volatility of those prices is the volatility they were computed with:
+
+.. code-block:: python
+
+    >>> volatility = pvp.implied_volatility("Price", "S", "K", "t", "r", "flag")
+    >>> priced.select(volatility.round(6)).to_series().to_list()
+    [0.2, 0.2]
+
+:func:`~py_vollib_vectorized.polars.all_greeks` returns the five greeks in one Struct column, which ``unnest`` turns into five columns.
+It computes them together from eight option prices per contract, where the five single functions compute eleven.
+
+.. code-block:: python
+
+    >>> greeks = df.select(pvp.all_greeks("flag", "S", "K", "t", "r", "sigma")).unnest("greeks")
+    >>> greeks.select(pl.all().round(6)).to_dicts()
+    [{'delta': 0.467506, 'gamma': 0.046795, 'theta': -0.0459, 'rho': 0.083035, 'vega': 0.168926},
+     {'delta': -0.136447, 'gamma': 0.025739, 'theta': -0.005335, 'rho': -0.027151, 'vega': 0.092838}]
+
+.. list-table::
+    :header-rows: 1
+    :widths: 30 45 25
+
+    * - Function
+      - Arguments
+      - Result
+    * - ``black``
+      - ``flag, F, K, t, r, sigma``
+      - ``Price``
+    * - ``black_scholes``
+      - ``flag, S, K, t, r, sigma``
+      - ``Price``
+    * - ``black_scholes_merton``
+      - ``flag, S, K, t, r, sigma, q``
+      - ``Price``
+    * - ``implied_volatility``
+      - ``price, S, K, t, r, flag, q=None, model="black_scholes"``
+      - ``IV``
+    * - ``implied_volatility_black``
+      - ``price, F, K, r, t, flag``
+      - ``IV``
+    * - ``delta``, ``gamma``, ``theta``, ``rho``, ``vega``
+      - ``flag, S, K, t, r, sigma, q=None, model="black_scholes"``
+      - the name of the greek
+    * - ``all_greeks``
+      - ``flag, S, K, t, r, sigma, q=None, model="black_scholes"``
+      - ``greeks``, a Struct of the five greeks
+    * - ``price_dataframe``
+      - a frame, and the keyword arguments that name its columns
+      - the frame with the results as new columns
+
+The results are Float64 columns with the names above; ``alias`` renames them.
+`model` is one of ``"black"``, ``"black_scholes"`` and ``"black_scholes_merton"``.
+The dividend yield `q` is required by, and only used with, the Black-Scholes-Merton model.
+Every expression function also takes ``parallel`` (see `Using every core`_).
+See :doc:`pkg_ref/polars` for each function.
+
+Arguments
+---------
+
+Every contract field is a column name, an expression or a number:
+
+* A string is the name of a column.
+* A :obj:`polars.Expr` is used as it is.
+* A number is the same for every contract. A :obj:`polars.Series` gives one value per contract.
+
+.. code-block:: python
+
+    >>> twice_as_volatile = pvp.black_scholes(pl.lit("c"), "S", "K", 0.2, 0.2, pl.col("sigma") * 2)
+    >>> df.select(twice_as_volatile.round(6)).to_series().to_list()
+    [6.283147, 11.602102]
+
+Since a string is a column name, a flag that is the same for every contract is written ``pl.lit("c")`` or ``pl.lit("p")``, or as the number 1 or -1.
+
+Flags are String, Categorical or Enum columns that hold ``c``, ``p``, ``call`` or ``put`` in any letter case, or numeric columns that hold 1 and -1.
+The other fields are numeric columns of any type: integers, ``Float32`` and ``Decimal`` columns are cast to ``Float64``.
+
+Missing values
+--------------
+
+A null in any input gives a null for that contract, for a Struct and for each of its fields.
+This differs from the pandas functions, which raise an exception when a flag is missing.
+
+NaN is a number to Polars, not a missing value.
+A contract with a NaN input is computed, and its result is the one of the pandas functions: NaN, except for the delta and the gamma of a contract at expiration (`t` equal to 0), which only compare `S` and `K`.
+
+.. code-block:: python
+
+    >>> gaps = pl.DataFrame({"flag": ["c", None, "p"], "S": [100.0, 100.0, float("nan")], "K": [95.0, 95.0, 95.0]})
+    >>> gaps.select(pvp.black_scholes("flag", "S", "K", 0.5, 0.01, 0.2).round(6)).to_series().to_list()
+    [8.647694, None, nan]
+
+A price that has no implied volatility gives NaN: a price below the intrinsic value or above the maximum price of its contract, and a contract whose time to expiration, underlying price or strike is not positive.
+There is no `on_error` argument, and no warning or exception for such prices.
+Below, a call on an underlying at 100 struck at 80 cannot be worth 1 or 150:
+
+.. code-block:: python
+
+    >>> quotes = pl.DataFrame({"price": [1.0, 21.5, 150.0]})
+    >>> volatility = pvp.implied_volatility("price", 100.0, 80.0, 0.5, 0.01, pl.lit("c"))
+    >>> quotes.select(volatility.round(6)).to_series().to_list()
+    [nan, 0.280974, nan]
+
+Lazy queries, groups and filters
+--------------------------------
+
+An expression can be the input of another expression, of an aggregation or of a filter.
+
+.. code-block:: python
+
+    >>> chain = pl.DataFrame({
+    ...     "expiry": ["2027-01", "2027-01", "2027-06", "2027-06"],
+    ...     "flag": ["c", "p", "c", "p"],
+    ...     "S": [100.0, 100.0, 100.0, 100.0],
+    ...     "K": [105.0, 95.0, 105.0, 95.0],
+    ...     "t": [0.1, 0.1, 0.5, 0.5],
+    ...     "mid": [1.2, 0.9, 4.6, 3.3],
+    ... })
+    >>> volatility = pvp.implied_volatility("mid", "S", "K", "t", 0.03, "flag")
+    >>> chain.select(volatility.round(6)).to_series().to_list()
+    [0.230425, 0.226348, 0.215134, 0.218821]
+    >>> by_expiry = chain.lazy().group_by("expiry").agg(volatility.mean().round(6).alias("mean_iv"))
+    >>> by_expiry.sort("expiry").collect().to_dicts()
+    [{'expiry': '2027-01', 'mean_iv': 0.228386}, {'expiry': '2027-06', 'mean_iv': 0.216978}]
+    >>> delta = pvp.delta("flag", "S", "K", "t", 0.03, volatility)
+    >>> chain.filter(delta.abs() < 0.3).select("expiry", "flag", "K").to_dicts()
+    [{'expiry': '2027-01', 'flag': 'c', 'K': 105.0}, {'expiry': '2027-01', 'flag': 'p', 'K': 95.0}]
+
+A lazy query knows the names and the types of the results before it runs: ``collect_schema`` returns them.
+
+Pricing a frame
+---------------
+
+:func:`~py_vollib_vectorized.polars.price_dataframe` adds prices or implied volatilities, and the greeks, to a DataFrame or a LazyFrame.
+It takes the keyword arguments of the pandas :func:`~py_vollib_vectorized.api.price_dataframe`, without `inplace` and `dtype`:
+
+* with a `sigma_col` it adds ``Price`` and the greeks;
+* with a `price_col` it adds ``IV`` and the greeks;
+* with both it adds the greeks.
+
+.. code-block:: python
+
+    >>> priced = pvp.price_dataframe(
+    ...     chain, flag_col="flag", underlying_price_col="S", strike_col="K", annualized_tte_col="t",
+    ...     riskfree_rate_col=0.03, price_col="mid",
+    ... )
+    >>> priced.columns
+    ['expiry', 'flag', 'S', 'K', 't', 'mid', 'IV', 'delta', 'gamma', 'theta', 'rho', 'vega']
+    >>> priced.select(pl.col("IV", "delta", "vega").round(6)).to_dicts()
+    [{'IV': 0.230425, 'delta': 0.276933, 'vega': 0.105846},
+     {'IV': 0.226348, 'delta': -0.213507, 'vega': 0.091983},
+     {'IV': 0.215134, 'delta': 0.441936, 'vega': 0.279086},
+     {'IV': 0.218821, 'delta': -0.306495, 'vega': 0.248176}]
+
+It differs from the pandas function in three ways:
+
+* The result is the frame with the new columns, where the pandas function returns the new columns alone unless `inplace` is set. A LazyFrame stays lazy.
+* The arguments that name columns also accept expressions and numbers, such as the rate above.
+* A new column replaces a column of the frame that has its name. Every value is computed from the columns of the input frame first.
+
+Using every core
+----------------
+
+The in-memory engine of Polars, which runs the methods of a DataFrame and ``collect()`` by default, evaluates one expression on one thread.
+With ``parallel=True`` an expression splits the contracts over the thread pool of Polars itself, and returns the same results:
+
+.. code-block:: python
+
+    >>> fast = df.select(pvp.black_scholes("flag", "S", "K", "t", "r", "sigma", parallel=True))
+    >>> fast.equals(df.select(pvp.black_scholes("flag", "S", "K", "t", "r", "sigma")))
+    True
+
+Use it for whole columns of many contracts on the in-memory engine. Leave it off in two cases, where it slows a query down:
+
+* With the streaming engine, ``collect(engine="streaming")``. That engine splits an expression over batches of rows by itself, which it cannot do for an expression that takes whole columns to split them.
+* In ``group_by`` and ``over``, where Polars evaluates an expression with ``parallel=True`` once per group.
+
+The times below are for one million contracts on a workstation with 64 cores, in milliseconds, each the best of five runs.
+The workstation was running other programs: over three measurements, the times of the expressions on one thread differed by 2% to 13%, and the other times by up to 55%.
+On one thread, the plugin does the work of the pandas functions in about half the time.
+Polars also evaluates the expressions of one ``select`` or ``with_columns`` on separate threads.
+
+.. list-table::
+    :header-rows: 1
+
+    * - Call
+      - pandas function
+      - Polars expression
+      - ``parallel=True``
+      - streaming engine
+    * - Black-Scholes price
+      - 215
+      - 96
+      - 32
+      - 18
+    * - Implied volatility
+      - 598
+      - 332
+      - 29
+      - 22
+    * - Delta
+      - 351
+      - 150
+      - 35
+      - 20
+    * - All greeks
+      - 996
+      - 526
+      - 50
+      - 35
+    * - ``price_dataframe``, implied volatility and greeks from prices
+      - 1874
+      - 886
+      - 100
+      - 43
+
+Errors
+------
+
+* An unknown `model`, and a Black-Scholes-Merton expression without `q`, raise :obj:`ValueError` when the expression is created.
+* A flag that is not one of the accepted values, and a column of a type that is not accepted, fail the query with a :obj:`polars.exceptions.ComputeError` that names the value or the column. A lazy query fails when it is collected.
+* Inputs of different lengths fail the query with a :obj:`polars.exceptions.ComputeError` or a :obj:`polars.exceptions.ShapeError`, depending on the engine.

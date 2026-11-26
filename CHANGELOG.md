@@ -4,6 +4,7 @@
 
 The first release since 0.1.1.
 It installs and runs on current versions of Python, numba, numpy, pandas and vollib, corrects the Black model, and fixes `price_dataframe` on frames that do not have the default index.
+It adds the same prices, implied volatilities and greeks as Polars expressions, which a compiled plugin evaluates.
 
 Most results are the values of 0.1.1, bit for bit on a comparison of 200,000 contracts: Black-Scholes and Black-Scholes-Merton prices, theta and vega, Black-Scholes rho, delta and gamma for underlying prices of 1 or more, and the implied volatility of every price within its bounds.
 The results that change are listed first.
@@ -31,7 +32,7 @@ The results that change are listed first.
 
 - A fresh install works again.
   The numba kernels of `py_lets_be_rational` 1.0.1 are now part of this package, so it no longer breaks on `py_lets_be_rational` releases without numba, on Pythons without the `_testcapi` module ([#11](https://github.com/marcdemers/py_vollib_vectorized/issues/11)), or with a `NumbaDeprecationWarning` ([#14](https://github.com/marcdemers/py_vollib_vectorized/issues/14)).
-  Python 3.10 to 3.13 are tested ([#17](https://github.com/marcdemers/py_vollib_vectorized/issues/17)).
+  Python 3.10 to 3.15 are tested ([#17](https://github.com/marcdemers/py_vollib_vectorized/issues/17)).
 - `price_dataframe` returns results in the row order of the input for any index.
   With duplicated labels, such as calls and puts concatenated, puts received the implied volatility and greeks of calls ([#16](https://github.com/marcdemers/py_vollib_vectorized/issues/16)); with other non-default indexes the results were NaN.
 - One contract no longer raises `ZeroDivisionError` for the whole call.
@@ -40,9 +41,21 @@ The results that change are listed first.
 - `from py_vollib_vectorized import *` works. It raised `AttributeError` because of a missing comma in `__all__`.
 - The docstring example of `vectorized_implied_volatility_black` shows the values the function returns ([#24](https://github.com/marcdemers/py_vollib_vectorized/issues/24)), and the docstring examples are now run as tests.
 - The greeks tests compare with the scalar functions of vollib, captured before they are patched ([#6](https://github.com/marcdemers/py_vollib_vectorized/issues/6)).
+- The benchmark of the documentation is corrected and measured again.
+  Its figure timed 100,000 contracts at the points for 1 and 10 million contracts, and its loops called the patched functions, which take about 7 times longer per contract than the scalar functions of vollib they stood for.
+  Pricing a million contracts and computing their implied volatilities takes about 1.4 seconds with the pandas API, where the fastest loop takes 49.
 
 ### Added
 
+- **Polars expressions.**
+  `py_vollib_vectorized.polars` has the functions of the pandas API as [Polars](https://pola.rs) expressions: `black`, `black_scholes`, `black_scholes_merton`, `implied_volatility`, `implied_volatility_black`, `delta`, `gamma`, `theta`, `rho`, `vega`, `all_greeks`, which returns the five greeks in one Struct column, and `price_dataframe` for DataFrames and LazyFrames.
+  They take column names, expressions or numbers, and work wherever Polars evaluates expressions: in eager and lazy queries, on the in-memory and the streaming engine, in `select`, `with_columns`, `filter`, `group_by` and `over`.
+  A plugin written in Rust evaluates them. It follows the design of [polars_ds](https://github.com/abstractqqq/polars_ds_extension), and it is a port of the numba kernels behind the pandas API, so it returns the same numbers.
+  A null input gives a null, and a price that has no implied volatility gives NaN without a warning.
+  Polars is optional: `pip install "py_vollib_vectorized[polars]"` installs it, and Polars 1.0 or later is supported.
+- **`parallel=True`** splits the contracts of one Polars expression over every core.
+  On one thread, the expressions take about half the time of the pandas functions for a million contracts.
+  See the [Polars page](https://py-vollib-vectorized.readthedocs.io/en/latest/polars.html) of the documentation for timings.
 - Flags can be spelled `c`, `p`, `call` or `put` in any letter case, besides `1` and `-1` ([#9](https://github.com/marcdemers/py_vollib_vectorized/issues/9)).
 - numpy scalars such as `numpy.int64` and `numpy.float32` are accepted wherever a float is.
 
@@ -58,6 +71,17 @@ The results that change are listed first.
   The move of 0.01 kept here is closer to the analytical greeks: within 3e-7 for delta on a test grid where vollib is within 4e-4.
 - Prices and `price_dataframe` take about half the time on a million contracts, and greeks and implied volatilities 25% to 40% less.
 
+### Packaging
+
+- **Wheels are specific to a platform**, because they contain the compiled plugin.
+  There is one wheel for each of Linux (x86-64 and aarch64), macOS (Apple silicon and Intel) and Windows (x86-64), and each serves every supported version of Python.
+  The Linux x86-64 wheel is 6.5 MB, where the pure Python wheel of 0.1.1 was 30 kB.
+  On another platform, pip compiles the plugin from the source distribution, which takes a Rust toolchain (Rust 1.96 or later).
+- The package is built with [maturin](https://www.maturin.rs), and `pyproject.toml` replaces `setup.py`.
+- `py_vollib_vectorized.__version__` is the version of the installed package. In 0.1.1 it was `0.1`.
+- A GitHub Actions workflow lints the Python and Rust sources, builds the wheels and the source distribution, tests them, builds the documentation, and publishes to PyPI when a tag is pushed ([#23](https://github.com/marcdemers/py_vollib_vectorized/issues/23)).
+
 ### Acknowledgements
 
 Fixes in this release follow pull requests by @tinix84 (#18), @ortap (#19), @westonplatter (#26) and @traderlife8 (#31).
+The Polars plugin follows the design of [polars_ds](https://github.com/abstractqqq/polars_ds_extension).

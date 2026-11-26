@@ -47,6 +47,7 @@ def price_dataframe(df, *, flag_col=None, underlying_price_col=None, strike_col=
     :type dtype: dtype
     :return: None if inplace is True or a :obj:`pd.DataFrame` object containing the desired calculations if inplace is False.
     :rtype: :obj:`pd.DataFrame`
+
     >>> df = pd.DataFrame()
     >>> df['Flag'] = ['c', 'p']
     >>> df['S'] = 95
@@ -135,6 +136,7 @@ def get_all_greeks(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", r
     :param return_as: To return as a :obj:`pd.DataFrame` object, use "dataframe". To return as a `json` object, use "json". Any other value will return a python dictionary.
     :param dtype: Data type.
     :return: :obj:`pd.DataFrame`, :obj:`json` string, or :obj:`dict` object containing the greeks for each contract.
+
     >>> flag = ['c', 'p']
     >>> S = 95
     >>> K = [100, 90]

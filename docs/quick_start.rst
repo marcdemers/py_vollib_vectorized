@@ -81,5 +81,18 @@ Contracts below intrinsic or above maximum price are returned as NaNs, and so ar
 The `on_error` argument chooses whether prices outside those bounds also raise an exception, emit a warning (the default), or are ignored.
 
 
+Polars
+------------------------
 
+The same calculations are available as `Polars <https://pola.rs>`_ expressions, which a compiled plugin evaluates on :obj:`polars.DataFrame` and :obj:`polars.LazyFrame` objects.
+They take column names, expressions or numbers, and need Polars to be installed (``pip install "py_vollib_vectorized[polars]"``).
 
+.. code-block:: python
+
+    >>> import polars as pl
+    >>> import py_vollib_vectorized.polars as pvp
+    >>> df = pl.DataFrame({"flag": ["c", "p"], "S": [95.0, 95.0], "K": [100.0, 90.0]})
+    >>> df.select(pvp.black_scholes("flag", "S", "K", 0.2, 0.2, 0.2).round(6)).to_series().to_list()
+    [2.895588, 0.611094]
+
+See :doc:`polars` for the expressions, and for how they treat missing values, lazy queries and groups.

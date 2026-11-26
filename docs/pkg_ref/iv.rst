@@ -3,7 +3,7 @@
 Calculate Implied Volatility from option prices.
 
 Implied Volatility
-============
+==================
 
 
 .. automodule:: py_vollib_vectorized.implied_volatility

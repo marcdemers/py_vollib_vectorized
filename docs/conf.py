@@ -11,8 +11,10 @@
 # documentation root, use os.path.abspath to make it absolute, like shown here.
 #
 import os
+import re
 import sys
 import datetime
+import tomllib
 sys.path.insert(0, os.path.abspath('..'))
 
 
@@ -23,7 +25,9 @@ copyright = '{}, Marc Demers'.format(datetime.datetime.now().year)
 author = 'Marc Demers'
 
 # The full version, including alpha/beta/rc tags
-release = '0.1'
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'Cargo.toml'), 'rb') as manifest:
+    release = tomllib.load(manifest)['package']['version']
+version = release
 
 
 # -- General configuration ---------------------------------------------------
@@ -33,6 +37,8 @@ release = '0.1'
 # ones.
 extensions = ['sphinx.ext.autodoc'
 ]
+
+autodoc_type_aliases = {'IntoExpr': 'IntoExpr', 'Model': 'Model'}
 
 # Add any paths that contain templates here, relative to this directory.
 templates_path = ['_templates']
@@ -52,7 +58,6 @@ html_theme = 'sphinx_rtd_theme'
 
 html_theme_options = {
     'collapse_navigation': True,
-    'display_version': True,
     'prev_next_buttons_location': 'both',
     'style_external_links': True
 }
@@ -63,5 +68,21 @@ html_theme_options = {
 html_static_path = ['_static']
 
 
+class TypeAliasNames:
+    """
+    Sphinx prints an alias of `autodoc_type_aliases` that is part of a union, as in `IntoExpr | None`,
+    as `TypeAliasForwardRef('IntoExpr')`. This puts the name of the alias back into the signatures.
+    """
+
+    unresolved = re.compile(r"TypeAliasForwardRef\('([^']+)'\)")
+
+    @classmethod
+    def restore(cls, _app, _what, _name, _obj, _options, signature, return_annotation):
+        if signature is None:
+            return None
+        return tuple(cls.unresolved.sub(r"\1", text or '') for text in (signature, return_annotation))
+
+
 def setup(app):
     app.add_css_file('theme.css')
+    app.connect('autodoc-process-signature', TypeAliasNames.restore)

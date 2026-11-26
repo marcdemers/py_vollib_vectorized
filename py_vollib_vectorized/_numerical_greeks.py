@@ -65,8 +65,8 @@ def numerical_vega(model, flags, Ss, Ks, ts, rs, sigmas, bs):
 def numerical_rho(model, flags, Ss, Ks, ts, rs, sigmas, bs):
     rhos = np.empty(len(flags))
     for i, (flag, S, K, t, r, sigma, b) in enumerate(zip(flags, Ss, Ks, ts, rs, sigmas, bs)):
-        rhos[i] = (_model_price(model, flag, S, K, t, r + 0.01, sigma, b)
-                   - _model_price(model, flag, S, K, t, r - 0.01, sigma, b)) / 2.
+        rhos[i] = (_model_price(model, flag, S, K, t, r + 0.01, sigma, b + 0.01)
+                   - _model_price(model, flag, S, K, t, r - 0.01, sigma, b - 0.01)) / 2.
     return rhos
 
 

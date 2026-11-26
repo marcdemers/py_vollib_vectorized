@@ -3,57 +3,7 @@ import pytest
 from numpy.testing import assert_allclose
 
 from tests.reference import ContractGrid, UpstreamReference
-
-import py_vollib_vectorized
-from py_vollib_vectorized import get_all_greeks, vectorized_implied_volatility, vectorized_implied_volatility_black
-
-
-class VectorizedCalls:
-    """Calls the vectorized API with the contract columns each pricing model needs."""
-
-    price_functions = {
-        "black": py_vollib_vectorized.vectorized_black,
-        "black_scholes": py_vollib_vectorized.vectorized_black_scholes,
-        "black_scholes_merton": py_vollib_vectorized.vectorized_black_scholes_merton,
-    }
-
-    @staticmethod
-    def dividend(model, contracts):
-        return contracts["q"] if model == "black_scholes_merton" else None
-
-    @classmethod
-    def prices(cls, model, contracts):
-        arguments = [contracts[column] for column in ("flag", "S", "K", "t", "r", "sigma")]
-        if model == "black_scholes_merton":
-            arguments.append(contracts["q"])
-        return cls.price_functions[model](*arguments, return_as="numpy")
-
-    @classmethod
-    def implied_volatilities(cls, model, contracts, prices):
-        if model == "black":
-            return vectorized_implied_volatility_black(
-                prices, contracts["S"], contracts["K"], contracts["r"], contracts["t"], contracts["flag"],
-                return_as="numpy",
-            )
-        return vectorized_implied_volatility(
-            prices, contracts["S"], contracts["K"], contracts["t"], contracts["r"], contracts["flag"],
-            q=cls.dividend(model, contracts), model=model, return_as="numpy",
-        )
-
-    @classmethod
-    def greek(cls, model, name, contracts):
-        function = getattr(py_vollib_vectorized, f"vectorized_{name}")
-        return function(
-            contracts["flag"], contracts["S"], contracts["K"], contracts["t"], contracts["r"], contracts["sigma"],
-            cls.dividend(model, contracts), model=model, return_as="numpy",
-        )
-
-    @classmethod
-    def all_greeks(cls, model, contracts):
-        return get_all_greeks(
-            contracts["flag"], contracts["S"], contracts["K"], contracts["t"], contracts["r"], contracts["sigma"],
-            cls.dividend(model, contracts), model=model, return_as="dict",
-        )
+from tests.pandas_calls import VectorizedCalls
 
 
 @pytest.mark.parametrize("model", UpstreamReference.model_names)

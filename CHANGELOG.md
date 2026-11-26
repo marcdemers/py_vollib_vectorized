@@ -1,0 +1,63 @@
+# Changelog
+
+## 1.0.0 (unreleased)
+
+The first release since 0.1.1.
+It installs and runs on current versions of Python, numba, numpy, pandas and vollib, corrects the Black model, and fixes `price_dataframe` on frames that do not have the default index.
+
+Most results are the values of 0.1.1, bit for bit on a comparison of 200,000 contracts: Black-Scholes and Black-Scholes-Merton prices, theta and vega, Black-Scholes rho, delta and gamma for underlying prices of 1 or more, and the implied volatility of every price within its bounds.
+The results that change are listed first.
+
+### Results that change
+
+- **Black prices are discounted.**
+  `vectorized_black` returned the undiscounted price.
+  It now multiplies it by `exp(-r * t)`, as `vollib.black.black` does, so `vectorized_implied_volatility_black` recovers the volatility from it ([#13](https://github.com/marcdemers/py_vollib_vectorized/issues/13)).
+- **Black greeks are the greeks of the Black model.**
+  With `model="black"`, the five greek functions raised `TypeError` ([#28](https://github.com/marcdemers/py_vollib_vectorized/issues/28)), and `get_all_greeks` and `price_dataframe` returned Black-Scholes greeks ([#25](https://github.com/marcdemers/py_vollib_vectorized/issues/25)).
+  They now return finite differences of the discounted Black price.
+- **Black-Scholes-Merton rho keeps the dividend yield fixed.**
+  The dividend yield `q` used to move with the rate, which gave a negative rho for calls.
+  Rho is now the numerical rho of vollib.
+- **Delta and gamma for underlying prices below 1.**
+  They move the underlying price by 1% of itself, as vollib does, instead of by 0.01.
+  A move of 0.01 gave NaN for underlying prices of at most 0.01, and large errors just above: at an underlying price of 0.02, gamma was off by 19%.
+  For underlying prices of 1 or more the move stays 0.01 and the values do not change.
+- **Implied volatility is NaN when it does not exist, in every `on_error` mode.**
+  For a price below the intrinsic value or above the maximum price of the contract, `on_error="ignore"` used to return 0.0 or infinity.
+  A time to expiration, underlying price or strike that is not positive, and a missing input, give NaN for that contract without failing the others.
+
+### Fixed
+
+- A fresh install works again.
+  The numba kernels of `py_lets_be_rational` 1.0.1 are now part of this package, so it no longer breaks on `py_lets_be_rational` releases without numba, on Pythons without the `_testcapi` module ([#11](https://github.com/marcdemers/py_vollib_vectorized/issues/11)), or with a `NumbaDeprecationWarning` ([#14](https://github.com/marcdemers/py_vollib_vectorized/issues/14)).
+  Python 3.10 to 3.13 are tested ([#17](https://github.com/marcdemers/py_vollib_vectorized/issues/17)).
+- `price_dataframe` returns results in the row order of the input for any index.
+  With duplicated labels, such as calls and puts concatenated, puts received the implied volatility and greeks of calls ([#16](https://github.com/marcdemers/py_vollib_vectorized/issues/16)); with other non-default indexes the results were NaN.
+- One contract no longer raises `ZeroDivisionError` for the whole call.
+  A price with a zero strike, and an implied volatility with a zero strike, underlying price or time to expiration, are NaN for that contract.
+- `vectorized_implied_volatility` broadcasts a vector of dividend yields against scalar inputs. It raised `IndexError`.
+- `from py_vollib_vectorized import *` works. It raised `AttributeError` because of a missing comma in `__all__`.
+- The docstring example of `vectorized_implied_volatility_black` shows the values the function returns ([#24](https://github.com/marcdemers/py_vollib_vectorized/issues/24)), and the docstring examples are now run as tests.
+- The greeks tests compare with the scalar functions of vollib, captured before they are patched ([#6](https://github.com/marcdemers/py_vollib_vectorized/issues/6)).
+
+### Added
+
+- Flags can be spelled `c`, `p`, `call` or `put` in any letter case, besides `1` and `-1` ([#9](https://github.com/marcdemers/py_vollib_vectorized/issues/9)).
+- numpy scalars such as `numpy.int64` and `numpy.float32` are accepted wherever a float is.
+
+### Changed
+
+- The dependency is `vollib>=1.0.11`, the new name of `py_vollib` ([#29](https://github.com/marcdemers/py_vollib_vectorized/issues/29)).
+  The functions are patched under both import names, `vollib` and the deprecated `py_vollib`.
+- Python 3.10 or later and numba 0.61 or later are required.
+  `scipy` and `py_lets_be_rational` are no longer direct requirements.
+- An unknown or missing flag raises `ValueError` instead of `KeyError`.
+- `get_all_greeks(return_as="dict")` returns numpy arrays instead of lists.
+- Numerical delta and gamma differ from the scalar functions of vollib 1.0.11 for underlying prices above 1, because vollib now moves the underlying price by 1% at every price level.
+  The move of 0.01 kept here is closer to the analytical greeks: within 3e-7 for delta on a test grid where vollib is within 4e-4.
+- Prices and `price_dataframe` take about half the time on a million contracts, and greeks and implied volatilities 25% to 40% less.
+
+### Acknowledgements
+
+Fixes in this release follow pull requests by @tinix84 (#18), @ortap (#19), @westonplatter (#26) and @traderlife8 (#31).

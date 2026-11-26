@@ -6,25 +6,26 @@ Quick start
 Philosophy
 -------------------------
 
-The philosophy of :obj:`py_vollib_vectorized` is to provide seamless integration of vectorization into the `py_vollib <http://www.vollib.org/documentation/python/1.0.2/>`_ library.
+The philosophy of :obj:`py_vollib_vectorized` is to provide seamless integration of vectorization into the `vollib <http://www.vollib.org/documentation/python/1.0.2/>`_ library, formerly named `py_vollib`.
 :obj:`py_vollib_vectorized` also possesses an API which simplifies the process of obtaining all option greeks for option contracts.
 
 
 Monkey-patching
 ------------------------
 
-Upon import, :obj:`py_vollib_vectorized` monkey-patches (i.e. replaces) all relevant functions in :obj:`py_vollib` to make them accept floats as well as :obj:`list`, :obj:`tuple`, :obj:`numpy.array` or :obj:`pandas.Series`.
+Upon import, :obj:`py_vollib_vectorized` monkey-patches (i.e. replaces) all relevant functions in :obj:`vollib` to make them accept floats as well as :obj:`list`, :obj:`tuple`, :obj:`numpy.array` or :obj:`pandas.Series`.
 The calculations are therefore much faster and more memory efficient, which is in some cases a benefit, in others a necessity.
+The deprecated :obj:`py_vollib` import name refers to the same functions, so they are patched under both names.
 
-The example below shows that the monkey-patch is applied to the :meth:`py_vollib.black.black` function.
+The example below shows that the monkey-patch is applied to the :meth:`vollib.black_scholes.black_scholes` function.
 You can confirm this by printing the function definition.
 
 .. code-block:: python
 
-    >>> from py_vollib.black import black
     >>> import py_vollib_vectorized
-    >>> black # check if the monkey-patch is applied.
-    Vectorized <vectorized_black()>
+    >>> from vollib.black_scholes import black_scholes
+    >>> black_scholes # check if the monkey-patch is applied.
+    Vectorized implementation of <black_scholes(flag, S, K, t, r, sigma)>
     >>> flag = 'c'  # 'c' for call, 'p' for put
     >>> S = 95  # price of the underlying
     >>> K = 100  # strike
@@ -33,6 +34,16 @@ You can confirm this by printing the function definition.
     >>> sigma = .2  # implied volatility
     >>> black_scholes(flag, S, K, t, r, sigma, return_as='numpy')
     array([2.89558836])
+
+Import :obj:`py_vollib_vectorized` before you bind a function with ``from vollib... import ...``.
+A name bound before the patch keeps referring to the scalar function.
+
+The patched functions calculate the same values as the scalar functions they replace, and return them as a :obj:`pandas.DataFrame` unless the `return_as` argument says otherwise.
+They differ from the scalar functions in three ways:
+
+* By default, a price that has no implied volatility gives NaN and a warning instead of an exception (see `on_error` below).
+* :meth:`vollib.black_scholes_merton.implied_volatility.implied_volatility` takes the dividend yield `q` after `flag`, not before it. Pass both by keyword to write calls that work with and without the patch.
+* For an underlying price of 1 or more, the numerical delta and gamma move the underlying price by 0.01, where the scalar functions move it by 1%. The smaller move is closer to the analytical greeks, and the two can differ in the fourth decimal place.
 
 
 Data Format
@@ -49,8 +60,9 @@ You can also ask to return the result in a specific format (see documentation of
 
 .. code-block:: python
 
-    >>> from py_vollib.black_scholes.implied_volatility import implied_volatility
+    >>> import pandas as pd
     >>> import py_vollib_vectorized
+    >>> from vollib.black_scholes.implied_volatility import implied_volatility
     >>> price = 0.2
     >>> flag = ['c', 'p']  # 'c' for call, 'p' for put
     >>> S = (95, 10)  # price of the underlying
@@ -65,7 +77,8 @@ You can also ask to return the result in a specific format (see documentation of
 
 
 Here, the put contract is below the intrinsic price.
-Contracts below intrinsic or above maximum price are returned as NaNs.
+Contracts below intrinsic or above maximum price are returned as NaNs, and so are contracts whose time to expiration, underlying price or strike is not positive.
+The `on_error` argument chooses whether prices outside those bounds also raise an exception, emit a warning (the default), or are ignored.
 
 
 

@@ -3,7 +3,8 @@
 Installation
 ============
 
-py_vollib_vectorized requires Python 3.5+.
+py_vollib_vectorized requires Python 3.10+.
+It installs `vollib`, `numba`, `numpy` and `pandas`.
 
 Via pip
 -------------------------
@@ -19,5 +20,5 @@ From source
 
     git clone https://github.com/marcdemers/py_vollib_vectorized
     cd py_vollib_vectorized
-    python setup.py
+    pip install .
 

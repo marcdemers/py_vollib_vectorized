@@ -22,6 +22,16 @@ def _model_price(model, flag, S, K, t, r, sigma, b):
 
 
 @maybe_jit()
+def _spot_bump(S):
+    """
+    The move in the underlying price used for delta and gamma: 0.01, or 1% of the underlying price
+    when that is smaller, which is the case for underlying prices below 1. A move of 0.01 would be
+    a large share of such a price, or would make it zero or negative.
+    """
+    return min(0.01, 0.01 * S)
+
+
+@maybe_jit()
 def numerical_delta(model, flags, Ss, Ks, ts, rs, sigmas, bs):
     deltas = np.empty(len(flags))
     for i, (flag, S, K, t, r, sigma, b) in enumerate(zip(flags, Ss, Ks, ts, rs, sigmas, bs)):
@@ -33,7 +43,7 @@ def numerical_delta(model, flags, Ss, Ks, ts, rs, sigmas, bs):
             else:
                 deltas[i] = 0.0 if flag > 0 else -1.0
         else:
-            dS = 0.01
+            dS = _spot_bump(S)
             deltas[i] = (_model_price(model, flag, S + dS, K, t, r, sigma, b)
                          - _model_price(model, flag, S - dS, K, t, r, sigma, b)) / (2 * dS)
     return deltas
@@ -77,7 +87,7 @@ def numerical_gamma(model, flags, Ss, Ks, ts, rs, sigmas, bs):
         if t == 0:
             gammas[i] = np.inf if S == K else 0.0
         else:
-            dS = 0.01
+            dS = _spot_bump(S)
             gammas[i] = (_model_price(model, flag, S + dS, K, t, r, sigma, b)
                          - 2. * _model_price(model, flag, S, K, t, r, sigma, b)
                          + _model_price(model, flag, S - dS, K, t, r, sigma, b)) / dS ** 2.

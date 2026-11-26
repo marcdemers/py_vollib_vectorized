@@ -6,6 +6,10 @@ from ._numerical_greeks import Delta, Gamma, Rho, Theta, Vega
 def delta(flag, S, K, t, r, sigma, q=None, *, model="black_scholes", return_as="dataframe", dtype=np.float64):
     """
     Return the delta of a contract, as specified by the pricing model `model`.
+    It is the central finite difference of the price for a move of 0.01 in the underlying price,
+    or of 1% of the underlying price when that price is below 1.
+    The scalar function of `vollib` moves the underlying price by 1% at every price level, so above 1 its delta
+    is further from the analytical delta and can differ from this one in the fourth decimal place.
     Broadcasting is applied on the inputs.
 
     :param flag: For each contract, this should be specified as `c` or `call` for a call option and `p` or `put` for a put option (in any letter case), or as 1 and -1.
@@ -134,6 +138,10 @@ def rho(flag, S, K, t, r, sigma, q=None, *, model="black_scholes", return_as="da
 def gamma(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", return_as="dataframe", dtype=np.float64):
     """
     Return the gamma of a contract, as specified by the pricing model `model`.
+    It is the second central finite difference of the price for a move of 0.01 in the underlying price,
+    or of 1% of the underlying price when that price is below 1.
+    The scalar function of `vollib` moves the underlying price by 1% at every price level, so above 1 its gamma
+    is further from the analytical gamma and can differ from this one in the fourth decimal place.
     Broadcasting is applied on the inputs.
 
     :param flag: For each contract, this should be specified as `c` or `call` for a call option and `p` or `put` for a put option (in any letter case), or as 1 and -1.

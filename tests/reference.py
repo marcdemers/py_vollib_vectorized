@@ -60,11 +60,11 @@ class UpstreamReference:
         """
         Delta or gamma as central differences of vollib's scalar price.
 
-        The underlying price moves by 0.01.
+        The underlying price moves by 0.01, or by 1% of itself when it is below 1.
         """
         values = []
         for contract in contracts.itertuples():
-            move = 0.01
+            move = 0.01 if contract.S >= 1.0 else 0.01 * contract.S
             up, middle, down = (cls.price(model, contract, S=contract.S + shift) for shift in (move, 0.0, -move))
             values.append((up - down) / (2 * move) if name == "delta" else (up - 2.0 * middle + down) / move ** 2)
         return np.array(values)

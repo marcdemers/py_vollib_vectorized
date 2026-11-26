@@ -101,3 +101,12 @@ class TestReturnTypes:
         for name, values in dictionary.items():
             np.testing.assert_array_equal(frame[name].to_numpy(), values)
 
+
+def test_star_import_exports_the_public_api():
+    namespace = {}
+    exec("from py_vollib_vectorized import *", namespace)
+    assert {
+        "price_dataframe", "get_all_greeks", "vectorized_implied_volatility", "vectorized_implied_volatility_black",
+        "vectorized_delta", "vectorized_gamma", "vectorized_rho", "vectorized_vega", "vectorized_theta",
+        "vectorized_black", "vectorized_black_scholes", "vectorized_black_scholes_merton",
+    } <= set(namespace)

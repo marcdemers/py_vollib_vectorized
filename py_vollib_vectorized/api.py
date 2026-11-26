@@ -4,15 +4,9 @@ import json
 import numpy as np
 import pandas as pd
 
+from ._numerical_greeks import NumericalGreek, Delta, Gamma, Theta, Rho, Vega
 from .models import vectorized_black, vectorized_black_scholes, vectorized_black_scholes_merton
 from .implied_volatility import vectorized_implied_volatility_black, vectorized_implied_volatility
-
-from ._numerical_greeks import numerical_delta_black, numerical_theta_black, \
-    numerical_vega_black, numerical_rho_black, numerical_gamma_black
-from ._numerical_greeks import numerical_delta_black_scholes, numerical_theta_black_scholes, \
-    numerical_vega_black_scholes, numerical_rho_black_scholes, numerical_gamma_black_scholes
-from ._numerical_greeks import numerical_delta_black_scholes_merton, numerical_theta_black_scholes_merton, \
-    numerical_vega_black_scholes_merton, numerical_rho_black_scholes_merton, numerical_gamma_black_scholes_merton
 from .util.data_format import _preprocess_flags, maybe_format_data_and_broadcast, _validate_data, _validate_df_col
 
 
@@ -210,44 +204,8 @@ def get_all_greeks(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", r
      'rho': array([ 0.0830349 , -0.02715114]),
      'vega': array([0.16892575, 0.0928379 ])}
     """
-    flag = _preprocess_flags(flag, dtype=dtype)
-    S, K, t, r, sigma, flag = maybe_format_data_and_broadcast(S, K, t, r, sigma, flag, dtype=dtype)
-    _validate_data(flag, S, K, t, r, sigma)
-
-    if model == "black":
-        b = r - r
-        greeks = {
-            "delta": numerical_delta_black_scholes(flag, S, K, t, r, sigma, b),
-            "gamma": numerical_gamma_black_scholes(flag, S, K, t, r, sigma, b),
-            "theta": numerical_theta_black_scholes(flag, S, K, t, r, sigma, b),
-            "rho": numerical_rho_black_scholes(flag, S, K, t, r, sigma, b),
-            "vega": numerical_vega_black_scholes(flag, S, K, t, r, sigma, b)
-        }
-    elif model == "black_scholes":
-        b = r
-        greeks = {
-            "delta": numerical_delta_black_scholes(flag, S, K, t, r, sigma, b),
-            "gamma": numerical_gamma_black_scholes(flag, S, K, t, r, sigma, b),
-            "theta": numerical_theta_black_scholes(flag, S, K, t, r, sigma, b),
-            "rho": numerical_rho_black_scholes(flag, S, K, t, r, sigma, b),
-            "vega": numerical_vega_black_scholes(flag, S, K, t, r, sigma, b)
-        }
-    elif model == "black_scholes_merton":
-        if q is None:
-            raise ValueError("Must pass a `q` to black scholes merton model (annualized continuous dividend yield).")
-        S, K, t, r, sigma, q = maybe_format_data_and_broadcast(S, K, t, r, sigma, q,
-                                                               dtype=dtype)  # recheck to make sure q matches
-        _validate_data(r, q)
-        b = r - q
-        greeks = {
-            "delta": numerical_delta_black_scholes_merton(flag, S, K, t, r, sigma, b),
-            "gamma": numerical_gamma_black_scholes_merton(flag, S, K, t, r, sigma, b),
-            "theta": numerical_theta_black_scholes_merton(flag, S, K, t, r, sigma, b),
-            "rho": numerical_rho_black_scholes_merton(flag, S, K, t, r, sigma, b),
-            "vega": numerical_vega_black_scholes_merton(flag, S, K, t, r, sigma, b)
-        }
-    else:
-        raise ValueError("Model must be one of: `black`, `black_scholes`, `black_scholes_merton`")
+    arguments = NumericalGreek.kernel_arguments(flag, S, K, t, r, sigma, q, model, dtype)
+    greeks = {greek.name: greek.kernel(*arguments) for greek in (Delta, Gamma, Theta, Rho, Vega)}
 
     if return_as == "dataframe":
         return pd.DataFrame.from_dict(greeks)

@@ -2,6 +2,7 @@
 import inspect
 
 from functools import partial, update_wrapper
+from importlib.metadata import PackageNotFoundError, version
 
 from .api import get_all_greeks, price_dataframe
 
@@ -10,7 +11,10 @@ from .greeks import delta as vectorized_delta, \
     gamma as vectorized_gamma, rho as vectorized_rho, vega as vectorized_vega, theta as vectorized_theta
 from .models import vectorized_black, vectorized_black_scholes, vectorized_black_scholes_merton
 
-__version__ = '0.1'
+try:
+    __version__ = version("py_vollib_vectorized")
+except PackageNotFoundError:
+    __version__ = "0+unknown"
 
 __all__ = [
     'price_dataframe',

@@ -1,0 +1,34 @@
+[package]
+name = "py_vollib_vectorized"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.96"
+description = "Polars expression plugin of py_vollib_vectorized: option prices, implied volatilities and greeks"
+license = "MIT"
+repository = "https://github.com/marcdemers/py_vollib_vectorized"
+readme = "README.md"
+publish = false
+
+[lib]
+name = "_internal"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.29", features = ["abi3-py310", "extension-module"] }
+pyo3-polars = { version = "0.28", features = ["derive"] }
+polars = { version = "0.55.2", default-features = false, features = [
+    "dtype-categorical",
+    "dtype-decimal",
+    "dtype-i128",
+    "dtype-i16",
+    "dtype-i8",
+    "dtype-struct",
+    "dtype-u16",
+    "dtype-u8",
+] }
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+codegen-units = 1
+strip = true
+lto = "fat"

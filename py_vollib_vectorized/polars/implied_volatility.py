@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+import polars as pl
+
+from ._utils import ModelFunction
+from .typing import IntoExpr, Model
+
+
+class ImpliedVolatility(ModelFunction):
+    symbol = "pl_implied_volatility"
+    output_name = "IV"
+
+
+def implied_volatility(price: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, r: IntoExpr, flag: IntoExpr,
+                       q: IntoExpr | None = None, *, model: Model = "black_scholes",
+                       parallel: bool = False) -> pl.Expr:
+    """
+    An extremely fast, efficient and accurate Implied Volatility calculator for option/future contracts.
+    Every argument but `model` and `parallel` is a column name, an expression or a number, and numbers are broadcast.
+    There is no `on_error` argument: a price that has no implied volatility gives NaN, and never an error or a warning.
+
+    :param price: The price of the option. With the Black model, the discounted price, as `black` returns it.
+    :param S: The price of the underlying asset.
+    :param K: The strike price.
+    :param t: The annualized time to expiration. Must be positive. For small TTEs, use a small value (1e-3).
+    :param r: The Interest Free Rate.
+    :param flag: For each contract, `c` or `call` for a call option and `p` or `put` for a put option (in any letter case), or 1 and -1. A string is a column name: use `pl.lit("c")` for a constant flag.
+    :param q: The annualized continuous dividend yield. Required by, and only used with, the Black-Scholes-Merton model.
+    :param model: Must be one of 'black', 'black_scholes' or 'black_scholes_merton'.
+    :param parallel: Whether the expression splits the contracts over the Polars thread pool itself. Use it for whole columns on the in-memory engine. Leave it off with the streaming engine and inside `group_by` and `over`, where it slows the query down.
+    :return: A Float64 expression named `IV`: the implied volatility of each contract. It is NaN for a price below the intrinsic value or above the maximum price of its contract and for a time to expiration, underlying price or strike that is not positive, and null where an input is null.
+
+    >>> import polars as pl
+    >>> import py_vollib_vectorized.polars as pvp
+    >>> df = pl.DataFrame({"flag": ["c", "p"], "S": [95.0, 95.0], "K": [100.0, 90.0], "price": [0.1, 0.1]})
+    >>> iv = pvp.implied_volatility("price", "S", "K", 0.2, 0.2, "flag", 0.0, model="black_scholes_merton")
+    >>> df.select(iv.round(6)).to_series().to_list()
+    [0.026213, 0.125858]
+    """
+    return ImpliedVolatility.expression([price, S, K, t, r, flag], q, model, parallel)
+
+
+def implied_volatility_black(price: IntoExpr, F: IntoExpr, K: IntoExpr, r: IntoExpr, t: IntoExpr, flag: IntoExpr, *,
+                             parallel: bool = False) -> pl.Expr:
+    """
+    The Implied Volatility of option contracts on futures in the Black model.
+    Every argument but `parallel` is a column name, an expression or a number, and numbers are broadcast.
+    Argument order is kept consistent with that of the `vollib` package: `r` comes before `t`.
+
+    :param price: The discounted price of the option, as `black` returns it.
+    :param F: The price of the underlying asset.
+    :param K: The strike price.
+    :param r: The Interest Free Rate.
+    :param t: The annualized time to expiration. Must be positive. For small TTEs, use a small value (1e-3).
+    :param flag: For each contract, `c` or `call` for a call option and `p` or `put` for a put option (in any letter case), or 1 and -1. A string is a column name: use `pl.lit("c")` for a constant flag.
+    :param parallel: Whether the expression splits the contracts over the Polars thread pool itself. Use it for whole columns on the in-memory engine. Leave it off with the streaming engine and inside `group_by` and `over`, where it slows the query down.
+    :return: A Float64 expression named `IV`: the implied volatility of each contract. It is NaN for a price below the intrinsic value or above the maximum price of its contract and for a time to expiration, underlying price or strike that is not positive, and null where an input is null.
+
+    >>> import polars as pl
+    >>> import py_vollib_vectorized.polars as pvp
+    >>> df = pl.DataFrame({"flag": ["c", "p"], "F": [95.0, 95.0], "K": [100.0, 90.0], "price": [0.1, 0.1]})
+    >>> df.select(pvp.implied_volatility_black("price", "F", "K", 0.2, 0.2, "flag").round(6)).to_series().to_list()
+    [0.077581, 0.081777]
+    """
+    return implied_volatility(price, F, K, t, r, flag, model="black", parallel=parallel)

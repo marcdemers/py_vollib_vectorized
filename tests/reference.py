@@ -120,5 +120,23 @@ class ContractGrid:
         ]
         return pd.DataFrame(rows)
 
+    @staticmethod
+    def branches(r=0.03, q=0.01):
+        """
+        Calls and puts on both sides of every branch of the pricing kernels: underlying prices around 1,
+        where the move of delta and gamma changes; no time to expiration and about one day of it, where
+        delta, gamma and theta change; and strikes and volatilities that reach each region of the Black
+        function, from prices that are all intrinsic value to prices that are nearly the underlying price.
+        """
+        rows = [
+            {"flag": flag, "S": S, "K": S * moneyness, "t": t, "r": r, "sigma": sigma, "q": q}
+            for S in (0.004, 0.5, 0.99, 1.0, 1.01, 100.0)
+            for moneyness in (0.5, 0.9, 1.0, 1.1, 2.0)
+            for t in (0.0, 0.002, 1.0 / 365.0, 0.003, 0.5, 3.0)
+            for sigma in (0.01, 0.2, 1.5)
+            for flag in ("c", "p")
+        ]
+        return pd.DataFrame(rows)
+
 
 UpstreamReference.capture()

@@ -7,6 +7,7 @@ use_cache = True
 
 def maybe_jit(*jit_args, **jit_kwargs):
     # global use_jit, force_nopython, use_cache
+    jit_kwargs.setdefault("error_model", "numpy")
     if force_nopython:
         jit_kwargs.update({"nopython": True})
     if use_cache:

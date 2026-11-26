@@ -46,12 +46,12 @@ def maybe_format_data_and_broadcast(*all_data, dtype):
     return [np.array(a, dtype=dtype) for a in np.broadcast_arrays(*data_numpy)]
 
 
-def _validate_data(*all_data):
-    number_elems = [len(x) for x in all_data]
-    check = np.all([x == number_elems[0] for x in number_elems])
-    if not check:
-        raise ValueError(
-            f"All input values must contain the same number of elements. Found number of elements = {number_elems}")
+def _report_invalid_contracts(invalid, description, exception, on_error):
+    if on_error == "ignore" or not np.any(invalid):
+        return
+    if on_error == "raise":
+        raise exception
+    warnings.warn("Found {} contracts at index {}".format(description, np.flatnonzero(invalid).tolist()), stacklevel=3)
 
 
 def _check_below_and_above_intrinsic(Ks, Fs, qs, prices, on_error):
@@ -64,49 +64,21 @@ def _check_below_and_above_intrinsic(Ks, Fs, qs, prices, on_error):
     _max_price[qs < 0] = Ks[qs < 0]
     _max_price[qs > 0] = Fs[qs > 0]
 
-    _below_intrinsic_array, _above_max_price = [], []
+    _below_intrinsic = prices < _intrinsic
+    _above_max_price = prices >= _max_price
+    _report_invalid_contracts(_below_intrinsic, "Below Intrinsic", PriceIsBelowIntrinsic, on_error)
+    _report_invalid_contracts(_above_max_price, "Above Maximum Price", PriceIsAboveMaximum, on_error)
 
-    if on_error != "ignore":
-        if np.any(prices < _intrinsic):
-            _below_intrinsic_array = np.argwhere(prices < _intrinsic).ravel().tolist()
-            if on_error == "warn":
-                warnings.warn(
-                    "Found Below Intrinsic contracts at index {}".format(_below_intrinsic_array),
-                    stacklevel=2)
-            elif on_error == "raise":
-                raise PriceIsBelowIntrinsic
-        if np.any(prices >= _max_price):
-            _above_max_price = np.argwhere(prices >= _max_price).ravel().tolist()
-            if on_error == "warn":
-                warnings.warn(
-                    "Found Above Maximum Price contracts at index {}".format(_above_max_price),
-                    stacklevel=2)
-            elif on_error == "raise":
-                raise PriceIsAboveMaximum
-
-    return _below_intrinsic_array, _above_max_price
+    return _below_intrinsic, _above_max_price
 
 
 def _check_minus_above_float(values, on_error):
-    _below_float_min_array, _above_float_max_array = [], []
-    if on_error != "ignore":
-        if np.any(values == FLOAT_MAX):
-            _above_float_max_array = np.argwhere(values == FLOAT_MAX).ravel().tolist()
-            if on_error == "warn":
-                warnings.warn(
-                    "Found PriceAboveMaximum contracts at index {}".format(_above_float_max_array)
-                )
-            elif on_error == "raise":
-                raise PriceIsAboveMaximum()
-        elif np.any(values == MINUS_FLOAT_MAX):
-            _below_float_min_array = np.argwhere(values == MINUS_FLOAT_MAX).ravel().tolist()
-            if on_error == "warn":
-                warnings.warn(
-                    "Found PriceBelowMaximum contracts at index {}".format(_below_float_min_array)
-                )
-            elif on_error == "raise":
-                PriceIsBelowIntrinsic()
-    return _below_float_min_array, _above_float_max_array
+    _below_float_min = values == MINUS_FLOAT_MAX
+    _above_float_max = values == FLOAT_MAX
+    _report_invalid_contracts(_above_float_max, "PriceAboveMaximum", PriceIsAboveMaximum, on_error)
+    _report_invalid_contracts(_below_float_min, "PriceBelowMaximum", PriceIsBelowIntrinsic, on_error)
+    return _below_float_min, _above_float_max
+
 
 def _validate_df_col(col, df):
     if not isinstance(col, str):

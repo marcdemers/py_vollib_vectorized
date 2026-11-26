@@ -25,8 +25,11 @@ def implied_volatility_from_a_transformed_rational_guess(price, F, K, T, q):
 def implied_volatility_from_a_transformed_rational_guess_with_limited_iterations(
         prices, Fs, strikes, ttes, qs, N
 ):
-    ivs = []
+    ivs = np.empty(len(prices))
     for idx, (K, F, q, price, T) in enumerate(zip(strikes, Fs, qs, prices, ttes)):
+        if not (F > 0.0 and K > 0.0 and T > 0.0) or np.isnan(price):
+            ivs[idx] = np.nan
+            continue
         intrinsic = np.abs(max(K - F if q < 0 else F - K, 0.0))
 
         x = np.log(F / K)
@@ -35,12 +38,11 @@ def implied_volatility_from_a_transformed_rational_guess_with_limited_iterations
         if q * x > 0:
             price = np.abs(max(price - intrinsic, 0.0))
             q = -q
-        iv = _unchecked_normalised_implied_volatility_from_a_transformed_rational_guess_with_limited_iterations(
+        ivs[idx] = _unchecked_normalised_implied_volatility_from_a_transformed_rational_guess_with_limited_iterations(
             price / (np.sqrt(F) * np.sqrt(K)), x, q, N
         ) / np.sqrt(
             T
         )
-        ivs.append(iv)
     return ivs
 
 

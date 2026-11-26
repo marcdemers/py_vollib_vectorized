@@ -5,14 +5,29 @@ import pandas as pd
 from vollib.helpers.constants import FLOAT_MAX, MINUS_FLOAT_MAX
 from vollib.helpers.exceptions import PriceIsAboveMaximum, PriceIsBelowIntrinsic
 
-binary_flag = {'c': 1, 'p': -1, 1: 1, -1: -1, '1': 1, '-1': -1}
+binary_flag = {'c': 1, 'p': -1, 'call': 1, 'put': -1, 1: 1, -1: -1, '1': 1, '-1': -1}
+
+
+def _flag_sign(flag):
+    if flag in binary_flag:
+        return binary_flag[flag]
+    if isinstance(flag, str) and flag.strip().lower() in binary_flag:
+        return binary_flag[flag.strip().lower()]
+    raise ValueError(
+        f"Unsupported flag {flag!r}. Use 'c' or 'call' for a call option and 'p' or 'put' for a put option "
+        f"(in any letter case), or 1 and -1.")
+
 
 def _preprocess_flags(flags, dtype):
-    return np.array([binary_flag[f] for f in flags], dtype=dtype)
+    codes, uniques = pd.factorize(np.ravel(np.asarray(flags)))
+    if np.any(codes < 0):
+        raise ValueError("Flags must not contain missing values.")
+    signs = np.array([_flag_sign(unique) for unique in uniques.tolist()], dtype=dtype)
+    return signs[codes]
 
 
 def _maybe_format_data(data, dtype):
-    if isinstance(data, (int, float)):
+    if isinstance(data, (int, float, np.number)):
         return np.array([data], dtype=dtype)
     elif isinstance(data, pd.Series):
         return data.values.astype(dtype)

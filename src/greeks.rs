@@ -138,16 +138,22 @@ impl Contract {
         self.theta_from(self.price())
     }
 
+    fn price_at_volatility(&self, sigma: f64) -> f64 {
+        Self { sigma, ..*self }.price()
+    }
+
+    /// The change of the price for one volatility point, 0.01: half the difference of the prices
+    /// one point above and one point below the volatility. A volatility below one point cannot
+    /// fall by one point, so it moves by 1/4096 of itself, and the difference is scaled to one
+    /// point. A volatility below 1e-300 is no volatility, and moves by one point like zero does.
     fn vega(&self) -> f64 {
-        let up = Self {
-            sigma: self.sigma + 0.01,
-            ..*self
+        let (step, scale) = if (1e-300..0.01).contains(&self.sigma) {
+            let step = self.sigma / 4096.0;
+            (step, 0.005 / step)
+        } else {
+            (0.01, 0.5)
         };
-        let down = Self {
-            sigma: self.sigma - 0.01,
-            ..*self
-        };
-        (up.price() - down.price()) / 2.0
+        (self.price_at_volatility(self.sigma + step) - self.price_at_volatility(self.sigma - step)) * scale
     }
 
     fn rho(&self) -> f64 {

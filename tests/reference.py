@@ -152,4 +152,35 @@ class ContractGrid:
         return pd.DataFrame(rows)
 
 
+    @staticmethod
+    def low_volatilities():
+        """
+        Calls and puts around the money whose volatility is below one volatility point, where vega moves
+        the volatility by a share of itself, and on the other sides of that range: no, negative and
+        missing volatility, and one point or more.
+        """
+        below_one_point = (5e-324, 1e-300, 1e-6, 0.0005, 0.005, 0.00923, np.nextafter(0.01, 0.0))
+        rows = [
+            {"flag": flag, "S": 100.0, "K": 100.0 * moneyness, "t": t, "r": 0.03, "sigma": sigma, "q": 0.01}
+            for sigma in (*below_one_point, 0.01, 0.02, 0.0, -0.005, np.nan)
+            for moneyness in (0.9, 0.99, 1.0, 1.01, 1.1)
+            for t in (0.0, 0.002, 0.63, 2.0)
+            for flag in ("c", "p")
+        ]
+        return pd.DataFrame(rows)
+
+
+class ClosedForm:
+    """Greeks from the formulas of the pricing models, which this package and vollib's numerical greeks approximate."""
+
+    @staticmethod
+    def vega(model, contracts):
+        """The derivative of the price with respect to the volatility, for one volatility point (0.01)."""
+        S, K, t, r, sigma, q = (contracts[name].to_numpy() for name in ("S", "K", "t", "r", "sigma", "q"))
+        carry = {"black": np.zeros_like(r), "black_scholes": r, "black_scholes_merton": r - q}[model]
+        d1 = (np.log(S / K) + (carry + 0.5 * sigma ** 2) * t) / (sigma * np.sqrt(t))
+        density = np.exp(-0.5 * d1 ** 2) / np.sqrt(2.0 * np.pi)
+        return S * np.exp((carry - r) * t) * density * np.sqrt(t) * 0.01
+
+
 UpstreamReference.capture()

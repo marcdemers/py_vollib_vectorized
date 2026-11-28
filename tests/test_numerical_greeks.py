@@ -5,10 +5,11 @@ from numpy.testing import assert_allclose
 from vollib.black_scholes.greeks import analytical
 
 import py_vollib_vectorized
-from py_vollib_vectorized import get_all_greeks, vectorized_delta, vectorized_gamma, vectorized_rho, vectorized_theta
+from py_vollib_vectorized import get_all_greeks, vectorized_delta, vectorized_gamma, vectorized_rho, vectorized_theta, \
+    vectorized_vega
 
 from tests.pandas_calls import VectorizedCalls
-from tests.reference import ContractGrid, UpstreamReference
+from tests.reference import ClosedForm, ContractGrid, UpstreamReference
 
 
 class TestBlackModel:
@@ -166,6 +167,104 @@ class TestThetaAtTheMoney:
         thetas = vectorized_theta(flag, 100.0, 100.0, times, 0.0, 0.2, return_as="numpy")
         assert thetas[0] == 0.0
         assert (thetas[1:] < 0.0).all()
+
+
+@pytest.mark.parametrize("model", UpstreamReference.model_names)
+class TestVegaBelowOneVolatilityPoint:
+    """
+    Vega is the change of the price for one volatility point, from the prices one point above and one
+    point below the volatility. A volatility below one point cannot fall by one point: vollib prices
+    at a negative volatility, which gives the intrinsic value. Such a volatility moves by 1/4096 of
+    itself instead, and the difference of the prices is scaled to one point.
+    """
+
+    one_point = 0.01
+
+    @classmethod
+    def contracts(cls, volatilities):
+        """Calls and puts up to four standard deviations of the price at expiration away from the forward."""
+        rows = [
+            {"flag": flag, "S": S, "K": S * np.exp((r - q) * t - deviations * sigma * np.sqrt(t)), "t": t, "r": r,
+             "sigma": sigma, "q": q}
+            for sigma in volatilities
+            for S in (0.8, 100.0, 5000.0)
+            for t in (1.0 / 365.0, 0.25, 0.63, 2.0)
+            for r, q in ((0.0, 0.0), (0.05, 0.02))
+            for deviations in (-4.0, -2.5, -1.0, -0.2, 0.0, 0.3, 1.5, 3.0, 4.0)
+            for flag in ("c", "p")
+        ]
+        return pd.DataFrame(rows)
+
+    @staticmethod
+    def carried(model, contracts):
+        """The contracts with the dividend yield that makes the forward of `model` the one their strikes are set around."""
+        dividend = {"black": contracts["r"], "black_scholes": 0.0 * contracts["r"], "black_scholes_merton": contracts["q"]}
+        return contracts.assign(K=contracts["K"] * np.exp((contracts["q"] - dividend[model]) * contracts["t"]))
+
+    def test_vega_is_the_derivative_of_the_price(self, model):
+        volatilities = (0.0001, 0.001, 0.005, 0.00923, np.nextafter(self.one_point, 0.0))
+        contracts = self.carried(model, self.contracts(volatilities))
+        expected = ClosedForm.vega(model, contracts)
+        assert (expected > 1e-9 * contracts["S"]).all()
+        assert_allclose(VectorizedCalls.greek(model, "vega", contracts), expected, rtol=1e-5, atol=0.0)
+        assert_allclose(VectorizedCalls.all_greeks(model, contracts)["vega"], expected, rtol=1e-5, atol=0.0)
+
+    def test_the_numerical_vega_of_vollib_is_far_from_it(self, model, upstream):
+        contracts = self.carried(model, self.contracts((0.001, 0.005, 0.00923)))
+        expected = ClosedForm.vega(model, contracts)
+        errors = np.abs(upstream.numerical_greeks(model, "vega", contracts) - expected) / expected
+        assert np.median(errors) > 0.2
+        assert errors.max() > 100.0
+
+    def test_vega_from_one_point_up_is_the_numerical_vega_of_vollib(self, model, upstream):
+        contracts = self.carried(model, self.contracts((self.one_point, np.nextafter(self.one_point, 1.0), 0.02, 0.3)))
+        vegas = VectorizedCalls.greek(model, "vega", contracts)
+        assert_allclose(vegas, upstream.numerical_greeks(model, "vega", contracts), rtol=1e-8, atol=1e-11)
+
+    def test_no_and_negative_volatility_keep_the_move_of_one_point(self, model, upstream):
+        contracts = self.carried(model, self.contracts((0.0, -0.005, -0.5)))
+        vegas = VectorizedCalls.greek(model, "vega", contracts)
+        assert np.isfinite(vegas).all()
+        assert_allclose(vegas, upstream.numerical_greeks(model, "vega", contracts), rtol=1e-8, atol=1e-11)
+
+    def test_the_smallest_volatilities_give_a_number(self, model):
+        contracts = self.carried(model, self.contracts((5e-324, 1e-310, 1e-300, 1e-100)))
+        vegas = VectorizedCalls.greek(model, "vega", contracts)
+        assert np.isfinite(vegas).all()
+        assert (vegas >= 0.0).all()
+
+    def test_a_missing_volatility_is_a_missing_vega(self, model):
+        contracts = self.carried(model, self.contracts((np.nan,)))
+        assert np.isnan(VectorizedCalls.greek(model, "vega", contracts)).all()
+
+
+class TestVegaOfAContractOfTheEvaluation:
+    """
+    A call on SGOV from the evaluation on real data, 230 days from expiration, with an implied volatility
+    of 0.92%. The vega of one point up and one point down was 159% above the vega of its pricing model.
+    """
+
+    contract = pd.DataFrame(
+        {"flag": ["c"], "S": [100.73], "K": [99.0], "t": [230.0 / 365.0], "r": [0.0423964014], "sigma": [0.00923],
+         "q": [0.0421769484]}
+    )
+    model = "black_scholes_merton"
+
+    def test_the_numerical_vega_of_vollib_is_more_than_twice_the_vega_of_the_model(self, upstream):
+        expected = ClosedForm.vega(self.model, self.contract)
+        assert_allclose(expected, [0.018], rtol=3e-2)
+        assert_allclose(upstream.numerical_greeks(self.model, "vega", self.contract) / expected, [2.59], rtol=3e-2)
+
+    def test_vega_is_the_vega_of_the_model(self):
+        expected = ClosedForm.vega(self.model, self.contract)
+        columns = [self.contract[name] for name in ("flag", "S", "K", "t", "r", "sigma", "q")]
+        assert_allclose(vectorized_vega(*columns, model=self.model, return_as="numpy"), expected, rtol=1e-6)
+
+    def test_half_the_volatility_would_be_too_wide_a_move(self, upstream):
+        price = upstream.price_functions[self.model]
+        flag, S, K, t, r, sigma, q = self.contract.iloc[0]
+        half = (price(flag, S, K, t, r, 1.5 * sigma, q) - price(flag, S, K, t, r, 0.5 * sigma, q)) / sigma * 0.01
+        assert_allclose(half / ClosedForm.vega(self.model, self.contract), [1.53], rtol=3e-2)
 
 
 class TestBlackScholesMerton:

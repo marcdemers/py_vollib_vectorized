@@ -45,12 +45,13 @@ Import :obj:`py_vollib_vectorized` before you bind a function with ``from vollib
 A name bound before the patch keeps referring to the scalar function.
 
 The patched functions calculate the same values as the scalar functions they replace, and return them as a :obj:`pandas.DataFrame` unless the `return_as` argument says otherwise.
-They differ from the scalar functions in four ways:
+They differ from the scalar functions in five ways:
 
 * By default, a price that has no implied volatility gives NaN and a warning instead of an exception (see `on_error` below).
 * :meth:`vollib.black_scholes_merton.implied_volatility.implied_volatility` takes the dividend yield `q` after `flag`, not before it. Pass both by keyword to write calls that work with and without the patch.
 * For an underlying price of 1 or more, the numerical delta and gamma move the underlying price by 0.01, where the scalar functions move it by 1%. The smaller move is closer to the analytical greeks, and the two can differ in the fourth decimal place.
 * With at most one day to expiration, the numerical theta is the change of the price down to expiration, which is 0 at expiration. The scalar function stops 0.00001 years before expiration, so its theta is positive at expiration and just before it. With more than one day left, both are the change of the price over one day.
+* For a volatility below one volatility point (0.01), the numerical vega moves the volatility by 1/4096 of itself and scales the change of the price to one point. The scalar function moves it by one point up and down, which prices at a negative volatility: on real contracts with a volatility just below 1%, that vega was up to 2.6 times the vega of the pricing model. From one point up, both move the volatility by one point.
 
 
 Using vollib without the patch

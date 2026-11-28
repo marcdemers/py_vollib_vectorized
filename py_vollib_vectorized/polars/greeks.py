@@ -91,6 +91,9 @@ def vega(flag: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, r: IntoExpr, sig
          q: IntoExpr | None = None, *, model: Model = "black_scholes", parallel: bool = False) -> pl.Expr:
     """
     Return the vega of a contract, as specified by the pricing model `model`.
+    It is the change of the price for one volatility point (0.01): half the difference of the prices one point
+    above and one point below `sigma`. A volatility below one point moves by 1/4096 of itself instead, and the
+    difference is scaled to one point, as in the pandas API of this package.
     Every argument but `model` and `parallel` is a column name, an expression or a number, and numbers are broadcast.
 
     :param flag: For each contract, `c` or `call` for a call option and `p` or `put` for a put option (in any letter case), or 1 and -1. A string is a column name: use `pl.lit("c")` for a constant flag.

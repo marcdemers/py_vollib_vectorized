@@ -78,6 +78,8 @@ def theta(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", return_as=
 def vega(flag, S, K, t, r, sigma, q=None, *, model="black_scholes", return_as="dataframe", dtype=np.float64):
     """
     Return the vega of a contract, as specified by the pricing model `model`.
+    Vega is the change of the price for one volatility point (0.01): half the difference of the prices one point above and one point below `sigma`.
+    A volatility below one point moves by 1/4096 of itself instead, and the difference is scaled to one point.
     Broadcasting is applied on the inputs.
 
     :param flag: For each contract, this should be specified as `c` or `call` for a call option and `p` or `put` for a put option (in any letter case), or as 1 and -1.

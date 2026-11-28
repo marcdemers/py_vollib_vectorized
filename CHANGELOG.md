@@ -6,7 +6,7 @@ The first release since 0.1.1.
 It installs and runs on current versions of Python, numba, numpy, pandas and vollib, corrects the Black model, and fixes `price_dataframe` on frames that do not have the default index.
 It adds the same prices, implied volatilities and greeks as Polars expressions, which a compiled plugin evaluates.
 
-Most results are the values of 0.1.1, bit for bit on a comparison of 200,000 contracts: Black-Scholes and Black-Scholes-Merton prices, theta with more than one day to expiration, vega, Black-Scholes rho, delta and gamma for underlying prices of 1 or more, and the implied volatility of every price within its bounds.
+Most results are the values of 0.1.1, bit for bit on a comparison of 200,000 contracts: Black-Scholes and Black-Scholes-Merton prices, theta with more than one day to expiration, vega for volatilities of 1% or more, Black-Scholes rho, delta and gamma for underlying prices of 1 or more, and the implied volatility of every price within its bounds.
 The results that change are listed first.
 
 ### Results that change
@@ -28,6 +28,11 @@ The results that change are listed first.
   It is the change of the price down to expiration, so it is 0 at expiration.
   It was the change down to 0.00001 years before expiration, as in vollib, which is positive at expiration and just before it: +0.0253 at expiration for an option at the money on an underlying at 100 with a volatility of 20%.
   With more than one day left, theta stays the change of the price over one day and its values do not change.
+- **Vega for volatilities below one volatility point (0.01).**
+  Vega moves such a volatility by 1/4096 of itself and scales the change of the price to one point.
+  It moved every volatility by one point up and down, as vollib does, which prices at a negative volatility below one point: for a contract with a volatility of 0.92%, vega was 2.6 times the vega of the pricing model.
+  On a grid of 89,600 contracts it is now within 0.002% of it wherever vega is more than a billionth of the underlying price.
+  From one point up the move stays one point and the values do not change, and neither do they for a volatility of zero or less.
 - **Implied volatility is NaN when it does not exist, in every `on_error` mode.**
   For a price below the intrinsic value or above the maximum price of the contract, `on_error="ignore"` used to return 0.0 or infinity.
   A time to expiration, underlying price or strike that is not positive, and a missing input, give NaN for that contract without failing the others.

@@ -43,6 +43,15 @@ class TestSameNumbersAsThePandasApi:
         assert np.isfinite(actual).mean() > 0.9
         assert_array_equal(actual, VectorizedCalls.greek(model, greek, branches))
 
+    def test_vega_of_volatilities_below_one_point_and_around_them(self, model):
+        contracts = ContractGrid.low_volatilities()
+        frame = PolarsCalls.frame(contracts)
+        expected = VectorizedCalls.greek(model, "vega", contracts)
+        assert 0.8 < np.isfinite(expected).mean() < 1.0
+        assert_array_equal(PolarsCalls.values(frame, PolarsCalls.greek(model, "vega")), expected)
+        together = frame.select(PolarsCalls.all_greeks(model)).unnest("greeks")
+        assert_array_equal(together["vega"].to_numpy(), expected)
+
     def test_all_greeks(self, model, branches):
         together = PolarsCalls.frame(branches).select(PolarsCalls.all_greeks(model)).unnest("greeks")
         expected = VectorizedCalls.all_greeks(model, branches)

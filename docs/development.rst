@@ -50,7 +50,8 @@ The pool belongs to the copy of Polars that is compiled into the plugin, and has
 No input is copied or converted as a whole column, which would be the work of one thread:
 
 * A task reads its rows where they are. It casts the columns that are not ``Float64``, and reads the flags, for its own rows only.
-* The result has the chunks of the input columns, which keeps it lined up with the frame. When the columns have different chunks, it has the chunks that most of them have, and only the other columns are copied.
+* A ``Float64`` result has the chunks of the input columns, which keeps it lined up with the frame. When the columns have different chunks, it has the chunks that most of them have, and only the other columns are copied.
+  The struct of ``all_greeks`` is written in one chunk, whichever chunks the columns have: of a struct in several chunks that an expression returns, Polars 1.2 to 1.9 keep the first chunk only.
 * The tasks write into memory that was not filled with zeros first.
 
 Every expression is registered as elementwise, with and without ``parallel``, so Polars calls it for one chunk or one batch of rows at a time, on its own threads.

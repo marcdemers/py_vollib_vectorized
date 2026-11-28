@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use polars::prelude::*;
 use pyo3_polars::export::polars_arrow::array::{Array, PrimitiveArray, StructArray, Utf8ViewArray};
-use pyo3_polars::export::polars_arrow::bitmap::Bitmap;
+use pyo3_polars::export::polars_arrow::bitmap::{Bitmap, OptBitmapBuilder};
 use pyo3_polars::export::polars_arrow::compute::utils::combine_validities_and_many;
 use pyo3_polars::export::polars_core::runtime::RAYON as POOL;
 use pyo3_polars::export::polars_core::utils::rayon::prelude::*;
@@ -77,7 +77,7 @@ impl Flag {
     }
 }
 
-/// An input that is a column, cut into the chunks of the output. The tasks read them as Float64
+/// An input that is a column, cut into the chunks of the call. The tasks read them as Float64
 /// values, the rows of one task at a time, so that no input is converted as a whole.
 enum Chunks {
     /// Float64 values, which are read where they are.
@@ -97,7 +97,7 @@ impl Chunks {
         dtype.is_primitive_numeric() || dtype.is_decimal()
     }
 
-    /// `input` as one series of one chunk for each of the chunks of the output, whose lengths are
+    /// `input` as one series of one chunk for each of the chunks of the call, whose lengths are
     /// `chunk_lengths`. An input that has other chunks is copied into one chunk and cut again.
     fn pieces(input: &Series, chunk_lengths: &[usize]) -> Vec<Series> {
         if input.chunk_lengths().eq(chunk_lengths.iter().copied()) {
@@ -224,7 +224,7 @@ enum Input {
 }
 
 impl Input {
-    /// The input `input` of an expression whose output has chunks of the lengths `chunk_lengths`.
+    /// The input `input` of a call whose chunks have the lengths `chunk_lengths`.
     fn new(input: &Series, is_flag: bool, chunk_lengths: &[usize]) -> PolarsResult<Self> {
         if input.dtype().is_null() {
             return Ok(Self::Scalar(None));
@@ -299,19 +299,12 @@ struct Task<'a, const N: usize> {
     has_result: &'a mut [u8],
 }
 
-/// The results for one chunk: one column per value of the kernel, and the rows that are not null,
-/// or `None` when that is every row.
-struct Output<const N: usize> {
-    columns: [Vec<f64>; N],
-    validity: Option<Bitmap>,
-}
-
 /// The inputs of one call of an expression.
 pub struct Contracts {
     name: PlSmallStr,
     inputs: Vec<Input>,
-    /// The lengths of the chunks of the output: those that most of the inputs that are columns have,
-    /// so that the output lines up with them and only the other inputs are copied.
+    /// The lengths of the chunks of the call, in which the inputs are read: those that most of the
+    /// inputs that are columns have, so that only the other inputs are copied.
     chunk_lengths: Vec<usize>,
     parallel: bool,
 }
@@ -447,74 +440,76 @@ impl Contracts {
         Ok(())
     }
 
-    /// Applies `kernel` to every contract that has a value for every input, and returns the results
-    /// for each chunk of the output. A contract for which `kernel` has no values is null, like one
-    /// that has a null input. With several errors, the error is the one of the first row that has
-    /// one.
-    fn outputs<const N: usize, R: Outcome<N>>(
-        &self,
-        kernel: impl Fn(&Row) -> R + Sync,
-    ) -> PolarsResult<Vec<Output<N>>> {
-        let validities: Vec<Option<Bitmap>> = (0..self.chunk_lengths.len())
+    /// The rows of each chunk for which every input has a value, or `None` when that is every row.
+    fn validities(&self) -> Vec<Option<Bitmap>> {
+        (0..self.chunk_lengths.len())
             .map(|chunk| self.validity(chunk))
-            .collect();
-        let allocate = |&length: &usize| {
-            let columns: [Vec<f64>; N] = std::array::from_fn(|_| Vec::with_capacity(length));
-            (columns, vec![0u8; if R::ALWAYS { 0 } else { length.div_ceil(8) }])
-        };
-        let mut results: Vec<([Vec<f64>; N], Vec<u8>)> = self.chunk_lengths.iter().map(allocate).collect();
-        let mut tasks = Vec::new();
-        for (chunk, ((columns, has_result), &length)) in results.iter_mut().zip(&self.chunk_lengths).enumerate() {
-            let mut blocks = columns
-                .each_mut()
-                .map(|column| column.spare_capacity_mut()[..length].chunks_mut(Self::ROWS_PER_TASK));
-            let mut bits = has_result.chunks_mut(Self::ROWS_PER_TASK / 8);
-            for first in (0..length).step_by(Self::ROWS_PER_TASK) {
-                tasks.push(Task {
-                    chunk,
-                    first,
-                    validity: validities[chunk].as_ref(),
-                    outputs: blocks.each_mut().map(|block| block.next().unwrap_or_default()),
-                    has_result: bits.next().unwrap_or_default(),
-                });
-            }
-        }
-        let fill = |task: Task<'_, N>| self.fill(task, &kernel).err();
+            .collect()
+    }
+
+    /// The tasks for the rows of the chunk `chunk`. `columns` has the place of one result per row
+    /// of the chunk, and `has_result` one bit per row for a kernel that does not always have values.
+    fn tasks<'a, const N: usize>(
+        chunk: usize,
+        validity: Option<&'a Bitmap>,
+        columns: [&'a mut [MaybeUninit<f64>]; N],
+        has_result: &'a mut [u8],
+    ) -> impl Iterator<Item = Task<'a, N>> {
+        let length = columns[0].len();
+        let mut blocks = columns.map(|column| column.chunks_mut(Self::ROWS_PER_TASK));
+        let mut bits = has_result.chunks_mut(Self::ROWS_PER_TASK / 8);
+        (0..length).step_by(Self::ROWS_PER_TASK).map(move |first| Task {
+            chunk,
+            first,
+            validity,
+            outputs: blocks.each_mut().map(|block| block.next().unwrap_or_default()),
+            has_result: bits.next().unwrap_or_default(),
+        })
+    }
+
+    /// Applies `kernel` to the rows of `tasks`, on the thread pool of Polars when that saves time.
+    /// With several errors, the error is the one of the first row that has one.
+    fn run<const N: usize, R: Outcome<N>>(
+        &self,
+        tasks: Vec<Task<'_, N>>,
+        kernel: &(impl Fn(&Row) -> R + Sync),
+    ) -> PolarsResult<()> {
+        let fill = |task: Task<'_, N>| self.fill(task, kernel).err();
         let error = if self.parallel && self.pays_for_the_pool() && !Self::on_streaming_engine() {
             POOL.install(|| tasks.into_par_iter().find_map_first(fill))
         } else {
             tasks.into_iter().find_map(fill)
         };
-        if let Some(error) = error {
-            return Err(error);
-        }
-        let outputs = results.into_iter().zip(validities).zip(&self.chunk_lengths);
-        Ok(outputs
-            .map(|(((mut columns, has_result), validity), &length)| {
-                for column in &mut columns {
-                    // SAFETY: the tasks cover the first `length` values of each column of each chunk, and
-                    // a task that returns no error, as all of them did, has written every value it covers.
-                    unsafe { column.set_len(length) };
-                }
-                if R::ALWAYS {
-                    return Output { columns, validity };
-                }
-                let has_result = Bitmap::from_u8_vec(has_result, length);
-                Output {
-                    columns,
-                    validity: (has_result.unset_bits() > 0).then_some(has_result),
-                }
-            })
-            .collect())
+        error.map_or(Ok(()), Err)
     }
 
-    /// A Float64 column of the values of `kernel`, which returns one value per contract or none.
+    /// A Float64 column of the values of `kernel`, which returns one value per contract or none. A
+    /// contract for which `kernel` has no value is null, like one that has a null input. The column
+    /// has the chunks of the call, so that it lines up with the inputs.
     fn float_column<R: Outcome<1>>(&self, kernel: impl Fn(&Row) -> R + Sync) -> PolarsResult<Series> {
-        let arrays = self.outputs(kernel)?.into_iter().map(|output| {
-            let Output {
-                columns: [values],
-                validity,
-            } = output;
+        let validities = self.validities();
+        let allocate = |&length: &usize| {
+            let bytes = if R::ALWAYS { 0 } else { length.div_ceil(8) };
+            (Vec::with_capacity(length), vec![0u8; bytes])
+        };
+        let mut results: Vec<(Vec<f64>, Vec<u8>)> = self.chunk_lengths.iter().map(allocate).collect();
+        let mut tasks = Vec::new();
+        for (chunk, ((values, has_result), &length)) in results.iter_mut().zip(&self.chunk_lengths).enumerate() {
+            let places = [&mut values.spare_capacity_mut()[..length]];
+            tasks.extend(Self::tasks(chunk, validities[chunk].as_ref(), places, has_result));
+        }
+        self.run(tasks, &kernel)?;
+        let chunks = results.into_iter().zip(validities).zip(&self.chunk_lengths);
+        let arrays = chunks.map(|(((mut values, has_result), validity), &length)| {
+            // SAFETY: the tasks cover the first `length` values of each chunk, and a task that returns
+            // no error, as all of them did, has written every value it covers.
+            unsafe { values.set_len(length) };
+            let validity = if R::ALWAYS {
+                validity
+            } else {
+                let has_result = Bitmap::from_u8_vec(has_result, length);
+                (has_result.unset_bits() > 0).then_some(has_result)
+            };
             PrimitiveArray::from_vec(values).with_validity(validity)
         });
         Ok(Float64Chunked::from_chunk_iter(self.name.clone(), arrays).into_series())
@@ -532,6 +527,9 @@ impl Contracts {
     }
 
     /// A Struct column with one Float64 field per value of `kernel`, null where an input is null.
+    ///
+    /// The column has one chunk, whichever chunks the call has: of a struct in several chunks that
+    /// an expression returns, Polars 1.2 to 1.9 keep the first chunk only.
     pub fn struct_series<const N: usize>(
         &self,
         fields: [&str; N],
@@ -543,14 +541,44 @@ impl Contracts {
                 .map(|field| ArrowField::new((*field).into(), ArrowDataType::Float64, true))
                 .collect(),
         );
-        let arrays = self.outputs(kernel)?.into_iter().map(|Output { columns, validity }| {
-            let length = columns[0].len();
-            let values = columns
-                .into_iter()
-                .map(|values| PrimitiveArray::from_vec(values).with_validity(validity.clone()).boxed())
-                .collect();
-            StructArray::new(dtype.clone(), length, values, validity)
-        });
-        Ok(StructChunked::from_chunk_iter(self.name.clone(), arrays).into_series())
+        let length = self.chunk_lengths.iter().sum();
+        let validities = self.validities();
+        let mut columns: [Vec<f64>; N] = std::array::from_fn(|_| Vec::with_capacity(length));
+        let mut rest = columns
+            .each_mut()
+            .map(|column| &mut column.spare_capacity_mut()[..length]);
+        let mut tasks = Vec::new();
+        for (chunk, &rows) in self.chunk_lengths.iter().enumerate() {
+            let places = rest
+                .each_mut()
+                .map(|rest| rest.split_off_mut(..rows).unwrap_or_default());
+            tasks.extend(Self::tasks(chunk, validities[chunk].as_ref(), places, &mut []));
+        }
+        self.run(tasks, &kernel)?;
+        for column in &mut columns {
+            // SAFETY: the tasks cover the first `length` values of each column, and a task that returns
+            // no error, as all of them did, has written every value it covers.
+            unsafe { column.set_len(length) };
+        }
+        let validity = self.validity_in_one_chunk(validities);
+        let values = columns
+            .into_iter()
+            .map(|values| PrimitiveArray::from_vec(values).with_validity(validity.clone()).boxed())
+            .collect();
+        let array = StructArray::new(dtype, length, values, validity);
+        Ok(StructChunked::from_chunk_iter(self.name.clone(), [array]).into_series())
+    }
+
+    /// The rows of all the chunks, one chunk after the other, for which every input has a value, or
+    /// `None` when that is every row. `validities` holds these rows for each chunk.
+    fn validity_in_one_chunk(&self, mut validities: Vec<Option<Bitmap>>) -> Option<Bitmap> {
+        if validities.len() == 1 {
+            return validities.pop().flatten();
+        }
+        let mut rows = OptBitmapBuilder::default();
+        for (validity, &length) in validities.iter().zip(&self.chunk_lengths) {
+            rows.subslice_extend_from_opt_validity(validity.as_ref(), 0, length);
+        }
+        rows.into_opt_validity()
     }
 }

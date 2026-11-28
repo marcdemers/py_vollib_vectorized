@@ -37,6 +37,14 @@ class Pieces:
         return pieces
 
     @classmethod
+    def result_lengths(cls, function):
+        """
+        The chunks of the result of `function` for whole columns in chunks of the lengths `lengths`: theirs
+        for a Float64 column, and one chunk for the struct of all the greeks.
+        """
+        return [cls.rows] if function == "all_greeks" else list(cls.lengths)
+
+    @classmethod
     def contracts(cls, model, function):
         """Priced contracts in one chunk, with nulls in different rows of each input of the expression `function`."""
         return Chain.with_scattered_nulls(Chain.priced(model, cls.rows), PolarsCalls.input_names(model, function))
@@ -85,8 +93,9 @@ class TestPricesWithoutAnImpliedVolatility:
 class TestWholeColumnsOfSeveralChunks:
     """
     Polars hands an expression whole columns when it cannot evaluate it for one chunk at a time. Here every
-    argument is a Series, which is the case. The result has the chunks of the columns, so that it lines up
-    with them, and the chunks that most of them have when they differ.
+    argument is a Series, which is the case. A Float64 result has the chunks of the columns, so that it lines
+    up with them, and the chunks that most of them have when they differ. The struct of all the greeks has one
+    chunk: Polars 1.2 to 1.9 keep only the first chunk of a struct in several chunks that an expression returns.
     """
 
     model = "black_scholes_merton"
@@ -100,7 +109,7 @@ class TestWholeColumnsOfSeveralChunks:
         pieces = Pieces.of(frame)
         columns = [pieces[name] for name in PolarsCalls.input_names(self.model, function)]
         actual = self.select(function, columns, parallel)
-        assert Pieces.chunk_lengths(actual.to_series()) == list(Pieces.lengths)
+        assert Pieces.chunk_lengths(actual.to_series()) == Pieces.result_lengths(function)
         assert_frame_equal(actual, frame.select(PolarsCalls.expression(self.model, function)), check_exact=True)
 
     def test_scalars_do_not_change_the_chunks_of_the_result(self, function, parallel):
@@ -109,10 +118,10 @@ class TestWholeColumnsOfSeveralChunks:
         names = PolarsCalls.input_names(self.model, function)
         actual = self.select(function, [0.03 if name == "r" else pieces[name] for name in names], parallel)
         expected = frame.with_columns(r=pl.lit(0.03)).select(PolarsCalls.expression(self.model, function))
-        assert Pieces.chunk_lengths(actual.to_series()) == list(Pieces.lengths)
+        assert Pieces.chunk_lengths(actual.to_series()) == Pieces.result_lengths(function)
         assert_frame_equal(actual, expected, check_exact=True)
         missing = self.select(function, [pl.lit(None) if name == "r" else pieces[name] for name in names], parallel)
-        assert Pieces.chunk_lengths(missing.to_series()) == list(Pieces.lengths)
+        assert Pieces.chunk_lengths(missing.to_series()) == Pieces.result_lengths(function)
         assert missing.to_series().null_count() == Pieces.rows
 
     def test_the_result_has_the_chunks_that_most_of_the_columns_have(self, function, parallel):
@@ -123,11 +132,42 @@ class TestWholeColumnsOfSeveralChunks:
         expected = frame.select(PolarsCalls.expression(self.model, function))
         others = {"K": frame["K"], "flag": halves["flag"]}
         actual = self.select(function, [others.get(name, pieces[name]) for name in names], parallel)
-        assert Pieces.chunk_lengths(actual.to_series()) == list(Pieces.lengths)
+        assert Pieces.chunk_lengths(actual.to_series()) == Pieces.result_lengths(function)
         assert_frame_equal(actual, expected, check_exact=True)
         others = {"K": pieces["K"], "flag": halves["flag"]}
         actual = self.select(function, [others.get(name, frame[name]) for name in names], parallel)
         assert actual.to_series().n_chunks() == 1
+        assert_frame_equal(actual, expected, check_exact=True)
+
+
+@pytest.mark.parametrize("function", PolarsCalls.function_names)
+@pytest.mark.parametrize("parallel", [False, True])
+class TestGroupsOfSeveralChunks:
+    """In a window and in a group-by, Polars hands an expression the whole columns of a frame of several chunks."""
+
+    model = "black_scholes_merton"
+    groups = 3
+
+    @classmethod
+    def frames(cls, function):
+        """Contracts in `groups` groups whose rows alternate, in one chunk and in several."""
+        frame = Pieces.contracts(cls.model, function).with_columns(group=pl.int_range(pl.len()) % cls.groups)
+        return frame, Pieces.of(frame)
+
+    def test_over(self, function, parallel):
+        frame, pieces = self.frames(function)
+        expected = frame.select(PolarsCalls.expression(self.model, function))
+        actual = pieces.select(PolarsCalls.expression(self.model, function, parallel=parallel).over("group"))
+        assert_frame_equal(actual, expected, check_exact=True)
+
+    def test_group_by(self, function, parallel):
+        frame, pieces = self.frames(function)
+        expression = PolarsCalls.expression(self.model, function)
+        results = frame.with_columns(expression).group_by("group", maintain_order=True)
+        expected = results.agg(pl.col(expression.meta.output_name()))
+        grouped = pieces.group_by("group", maintain_order=True)
+        actual = grouped.agg(PolarsCalls.expression(self.model, function, parallel=parallel))
+        assert actual.height == self.groups
         assert_frame_equal(actual, expected, check_exact=True)
 
 

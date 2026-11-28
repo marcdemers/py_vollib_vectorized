@@ -127,6 +127,7 @@ jobs:
           - {platform: linux-x86_64, runner: ubuntu-latest, python: "3.10", polars: polars}
           - {platform: linux-x86_64, runner: ubuntu-latest, python: "3.11", polars: polars}
           - {platform: linux-x86_64, runner: ubuntu-latest, python: "3.12", polars: "polars==1.0.0"}
+          - {platform: linux-x86_64, runner: ubuntu-latest, python: "3.12", polars: "polars==1.9.0"}
           - {platform: linux-x86_64, runner: ubuntu-latest, python: "3.12", polars: polars}
           - {platform: linux-x86_64, runner: ubuntu-latest, python: "3.12", polars: ""}
           - {platform: linux-x86_64, runner: ubuntu-latest, python: "3.13", polars: polars}

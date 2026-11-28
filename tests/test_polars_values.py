@@ -91,8 +91,19 @@ class TestAgainstScalarVollib:
         actual = PolarsCalls.values(PolarsCalls.frame(contracts), PolarsCalls.greek(model, greek))
         assert_allclose(actual, upstream.greeks(model, greek, contracts), rtol=1e-6, atol=1e-7)
 
-    @pytest.mark.parametrize("greek", UpstreamReference.greek_names)
+    def test_theta_with_more_than_a_day_left_is_the_numerical_theta_of_vollib(self, model, contracts, upstream):
+        assert contracts["t"].min() > 1.0 / 365.0
+        actual = PolarsCalls.values(PolarsCalls.frame(contracts), PolarsCalls.greek(model, "theta"))
+        assert_allclose(actual, upstream.numerical_greeks(model, "theta", contracts), rtol=1e-9, atol=1e-12)
+
+    @pytest.mark.parametrize("greek", ["delta", "gamma", "rho", "vega"])
     def test_single_greek_at_expiry_matches_the_numerical_greeks_of_vollib(self, model, greek, upstream):
         contracts = ContractGrid.with_times([0.0])
         actual = PolarsCalls.values(PolarsCalls.frame(contracts), PolarsCalls.greek(model, greek))
         assert_allclose(actual, upstream.numerical_greeks(model, greek, contracts), rtol=1e-9, atol=1e-9)
+
+    def test_theta_at_expiry_is_zero(self, model):
+        frame = PolarsCalls.frame(ContractGrid.with_times([0.0]))
+        assert_array_equal(PolarsCalls.values(frame, PolarsCalls.greek(model, "theta")), np.zeros(frame.height))
+        together = frame.select(PolarsCalls.all_greeks(model)).unnest("greeks")
+        assert_array_equal(together["theta"].to_numpy(), np.zeros(frame.height))

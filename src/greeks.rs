@@ -127,14 +127,10 @@ impl Contract {
         )
     }
 
-    /// The change of `price`, the price of the contract, over one day, or down to a time to
-    /// expiration of 0.00001 when at most one day is left.
+    /// The change of `price`, the price of the contract, over one day, or down to expiration when
+    /// at most one day is left, which is 0 at expiration.
     fn theta_from(&self, price: f64) -> f64 {
-        let t = if self.t <= Self::DAY {
-            0.00001
-        } else {
-            self.t - Self::DAY
-        };
+        let t = if self.t <= Self::DAY { 0.0 } else { self.t - Self::DAY };
         Self { t, ..*self }.price() - price
     }
 

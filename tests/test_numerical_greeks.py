@@ -5,9 +5,10 @@ from numpy.testing import assert_allclose
 from vollib.black_scholes.greeks import analytical
 
 import py_vollib_vectorized
-from py_vollib_vectorized import get_all_greeks, vectorized_delta, vectorized_gamma, vectorized_rho
+from py_vollib_vectorized import get_all_greeks, vectorized_delta, vectorized_gamma, vectorized_rho, vectorized_theta
 
-from tests.reference import UpstreamReference
+from tests.pandas_calls import VectorizedCalls
+from tests.reference import ContractGrid, UpstreamReference
 
 
 class TestBlackModel:
@@ -100,6 +101,71 @@ class TestUnderlyingPricesFromOne:
         gamma = vectorized_gamma(*contract, return_as="numpy")
         assert_allclose(delta, [analytical.delta(*contract)], rtol=0, atol=1e-7)
         assert_allclose(gamma, [analytical.gamma(*contract)], rtol=1e-6)
+
+
+@pytest.mark.parametrize("model", UpstreamReference.model_names)
+class TestThetaWithinADayOfExpiration:
+    """
+    Theta is the change of the price over one day. With at most one day left it is the change down to
+    expiration: the price that is left at expiration minus the price now, which is 0 at expiration.
+    vollib stops 0.00001 years before expiration, so its theta is the time value of that moment, a
+    positive number, at expiration and just before it.
+    """
+
+    day = 1.0 / 365.0
+
+    def test_theta_is_zero_at_expiration(self, model):
+        contracts = ContractGrid.with_times([0.0])
+        np.testing.assert_array_equal(VectorizedCalls.greek(model, "theta", contracts), np.zeros(len(contracts)))
+        np.testing.assert_array_equal(VectorizedCalls.all_greeks(model, contracts)["theta"], np.zeros(len(contracts)))
+
+    @pytest.mark.parametrize("t", [1e-12, 1e-9, 1e-6, 1e-5, 0.0005, 0.002, 1.0 / 365.0])
+    def test_theta_is_the_change_of_the_price_down_to_expiration(self, model, t, upstream):
+        contracts = ContractGrid.with_times([t])
+        at_expiration = upstream.prices(model, contracts.assign(t=0.0))
+        assert_allclose(at_expiration, [10.0, 0.0, 0.0, 0.0, 0.0, 15.0], rtol=0, atol=1e-12)
+        thetas = VectorizedCalls.greek(model, "theta", contracts)
+        assert_allclose(thetas, at_expiration - upstream.prices(model, contracts), rtol=1e-9, atol=1e-13)
+        at_the_money = (contracts["K"] == 100.0).to_numpy()
+        assert (thetas[at_the_money] < 0.0).all()
+
+    def test_theta_does_not_jump_where_one_day_is_left(self, model):
+        times = [np.nextafter(self.day, 0.0), self.day, np.nextafter(self.day, 1.0)]
+        thetas = VectorizedCalls.greek(model, "theta", ContractGrid.with_times(times)).reshape(3, -1)
+        assert_allclose(thetas[0], thetas[1], rtol=0, atol=1e-12)
+        assert_allclose(thetas[2], thetas[1], rtol=0, atol=1e-6)
+
+    def test_theta_with_more_than_a_day_left_is_the_change_over_one_day(self, model, upstream):
+        contracts = ContractGrid.with_times([np.nextafter(self.day, 1.0), 0.004, 0.02, 0.5])
+        a_day_later = upstream.prices(model, contracts.assign(t=contracts["t"] - self.day))
+        thetas = VectorizedCalls.greek(model, "theta", contracts)
+        assert_allclose(thetas, a_day_later - upstream.prices(model, contracts), rtol=1e-9, atol=1e-13)
+        assert_allclose(thetas, upstream.numerical_greeks(model, "theta", contracts), rtol=1e-9, atol=1e-13)
+
+
+class TestThetaAtTheMoney:
+    """The contract of the evaluation on real data: S = K = 100, a volatility of 20% and no interest rate."""
+
+    contract = ("c", 100.0, 100.0)
+
+    def test_theta_was_positive_at_expiration_and_just_before_it(self, upstream):
+        theta = upstream.greek_functions["black_scholes"]["theta"]
+        assert_allclose(theta(*self.contract, 0.0, 0.0, 0.2), 0.0253, atol=1e-4)
+        assert_allclose(theta(*self.contract, 1e-6, 0.0, 0.2), 0.0173, atol=1e-4)
+
+    def test_theta_is_zero_at_expiration_and_the_lost_time_value_just_before_it(self):
+        thetas = vectorized_theta(*self.contract, [0.0, 1e-6], 0.0, 0.2, return_as="numpy")
+        time_value = py_vollib_vectorized.vectorized_black_scholes(*self.contract, 1e-6, 0.0, 0.2, return_as="numpy")
+        assert thetas[0] == 0.0
+        assert thetas[1] == -time_value[0]
+        assert_allclose(thetas[1], -0.00797885, rtol=1e-6)
+
+    @pytest.mark.parametrize("flag", ["c", "p"])
+    def test_theta_of_an_option_at_the_money_forward_is_never_positive(self, flag):
+        times = np.concatenate([[0.0], np.geomspace(1e-12, 2.0 / 365.0, 200)])
+        thetas = vectorized_theta(flag, 100.0, 100.0, times, 0.0, 0.2, return_as="numpy")
+        assert thetas[0] == 0.0
+        assert (thetas[1:] < 0.0).all()
 
 
 class TestBlackScholesMerton:

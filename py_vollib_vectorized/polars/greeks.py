@@ -63,6 +63,8 @@ def theta(flag: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, r: IntoExpr, si
           q: IntoExpr | None = None, *, model: Model = "black_scholes", parallel: bool = False) -> pl.Expr:
     """
     Return the theta of a contract, as specified by the pricing model `model`.
+    It is the change of the price when one day, 1/365 of a year, passes, or the change down to expiration
+    when at most one day is left, which is 0 at expiration, as in the pandas API of this package.
     Every argument but `model` and `parallel` is a column name, an expression or a number, and numbers are broadcast.
 
     :param flag: For each contract, `c` or `call` for a call option and `p` or `put` for a put option (in any letter case), or 1 and -1. A string is a column name: use `pl.lit("c")` for a constant flag.

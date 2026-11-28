@@ -43,6 +43,8 @@ def delta(flag, S, K, t, r, sigma, q=None, *, model="black_scholes", return_as="
 def theta(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", return_as="dataframe", dtype=np.float64):
     """
     Return the theta of a contract, as specified by the pricing model `model`.
+    Theta is the change of the price when one day, 1/365 of a year, passes.
+    With at most one day to expiration it is the change down to expiration, which is 0 at expiration.
     Broadcasting is applied on the inputs.
 
     :param flag: For each contract, this should be specified as `c` or `call` for a call option and `p` or `put` for a put option (in any letter case), or as 1 and -1.

@@ -50,10 +50,15 @@ def numerical_delta(model, flags, Ss, Ks, ts, rs, sigmas, bs):
 
 @maybe_jit()
 def numerical_theta(model, flags, Ss, Ks, ts, rs, sigmas, bs):
+    """
+    The change of the price over one day, or down to expiration when at most one day is left: 0 at
+    expiration. vollib stops 0.00001 years before expiration instead, so its theta is positive at
+    expiration and just before it.
+    """
     thetas = np.empty(len(flags))
     for i, (flag, S, K, t, r, sigma, b) in enumerate(zip(flags, Ss, Ks, ts, rs, sigmas, bs)):
         if t <= 1. / 365.:
-            thetas[i] = (_model_price(model, flag, S, K, 0.00001, r, sigma, b)
+            thetas[i] = (_model_price(model, flag, S, K, 0.0, r, sigma, b)
                          - _model_price(model, flag, S, K, t, r, sigma, b))
         else:
             thetas[i] = (_model_price(model, flag, S, K, t - 1. / 365., r, sigma, b)

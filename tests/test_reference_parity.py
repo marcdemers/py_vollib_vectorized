@@ -41,13 +41,25 @@ class TestParityWithScalarVollib:
             VectorizedCalls.greek(model, greek, contracts), upstream.greeks(model, greek, contracts), rtol=1e-6, atol=1e-7
         )
 
-    @pytest.mark.parametrize("greek", UpstreamReference.greek_names)
+    def test_theta_with_more_than_a_day_left_is_the_numerical_theta_of_vollib(self, model, contracts, upstream):
+        assert contracts["t"].min() > 1.0 / 365.0
+        assert_allclose(
+            VectorizedCalls.greek(model, "theta", contracts), upstream.numerical_greeks(model, "theta", contracts),
+            rtol=1e-9, atol=1e-12,
+        )
+
+    @pytest.mark.parametrize("greek", ["delta", "gamma", "rho", "vega"])
     def test_single_greek_at_expiry_matches_the_numerical_greeks_of_vollib(self, model, greek, upstream):
         contracts = ContractGrid.with_times([0.0])
         assert_allclose(
             VectorizedCalls.greek(model, greek, contracts), upstream.numerical_greeks(model, greek, contracts),
             rtol=1e-9, atol=1e-9,
         )
+
+    def test_theta_at_expiry_is_zero_where_the_numerical_theta_of_vollib_is_positive(self, model, upstream):
+        contracts = ContractGrid.with_times([0.0])
+        np.testing.assert_array_equal(VectorizedCalls.greek(model, "theta", contracts), np.zeros(len(contracts)))
+        assert upstream.numerical_greeks(model, "theta", contracts).max() > 0.01
 
     def test_get_all_greeks_matches_the_single_greek_functions(self, model, contracts):
         everything = VectorizedCalls.all_greeks(model, contracts)

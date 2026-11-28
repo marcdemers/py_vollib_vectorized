@@ -39,11 +39,9 @@ class UpstreamReference:
         return arguments
 
     @classmethod
-    def price(cls, model, contract, S=None):
-        arguments = cls.model_arguments(model, contract)
-        if S is not None:
-            arguments[1] = S
-        return cls.price_functions[model](*arguments)
+    def price(cls, model, contract, **changed):
+        """The scalar price of `contract`, a row of a frame of contracts, with the fields `changed` replaced."""
+        return cls.price_functions[model](*cls.model_arguments(model, contract._replace(**changed)))
 
     @classmethod
     def prices(cls, model, contracts):
@@ -70,10 +68,25 @@ class UpstreamReference:
         return np.array(values)
 
     @classmethod
+    def one_day_decays(cls, model, contracts):
+        """
+        Theta as the change of vollib's scalar price over one day, or down to expiration when at most one
+        day is left. vollib's own numerical theta is the same number with more than one day left.
+        """
+        day = 1.0 / 365.0
+        values = []
+        for contract in contracts.itertuples():
+            later = cls.price(model, contract, t=contract.t - day if contract.t > day else 0.0)
+            values.append(later - cls.price(model, contract))
+        return np.array(values)
+
+    @classmethod
     def greeks(cls, model, name, contracts):
         """The value `py_vollib_vectorized` documents for each greek of contracts that have not expired."""
         if name in ("delta", "gamma"):
             return cls.spot_finite_differences(model, name, contracts)
+        if name == "theta":
+            return cls.one_day_decays(model, contracts)
         return cls.numerical_greeks(model, name, contracts)
 
     @classmethod

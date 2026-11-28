@@ -197,7 +197,7 @@ See the [documentation](https://py-vollib-vectorized.readthedocs.io/en/latest) f
 
 Compared to looping through contracts or to using built-in pandas functionality, this library scales to a large number of contracts.
 The figure shows the time to price contracts with the Black-Scholes model and to compute the implied volatilities of those prices.
-For one million contracts, the fastest loop over the scalar functions of `vollib` takes 49 seconds, the pandas API 1.4 seconds, and the Polars expressions 0.58 seconds on one thread and 0.13 seconds with `parallel=True` on 64 cores.
+For one million contracts, the fastest loop over the scalar functions of `vollib` takes 44 seconds, the pandas API 0.90 seconds, and the Polars expressions 0.49 seconds on one thread and 0.037 seconds with `parallel=True` on 64 cores.
 
 ![Time to price option contracts and to compute their implied volatilities, for 10 to 10 million contracts](https://raw.githubusercontent.com/marcdemers/py_vollib_vectorized/main/docs/_static/benchmark.png "Benchmark")
 

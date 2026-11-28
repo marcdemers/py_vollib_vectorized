@@ -42,6 +42,8 @@ Each expression has two halves, which share the name of a symbol:
 * In ``py_vollib_vectorized/polars/``, a subclass of ``PluginFunction`` that names the symbol and the column that the expression returns, and a documented function that calls it. ``PluginFunction.pl_plugin`` registers the expression with ``polars.plugins.register_plugin_function``.
 
 ``src/utils.rs`` is what the expressions share. It checks the inputs, repeats the scalars, leaves out the contracts that have a null input, and computes the others in tasks of 1,024 rows.
+A kernel may have no value for a contract, as the implied volatility has none for a price out of its bounds: that contract is null as well.
+Only such a kernel keeps one bit per row for its results. The prices and the greeks always have a value, and return the nulls of their inputs.
 For ``parallel=True`` it hands the tasks of a call of 2,048 rows or more to a thread pool.
 The pool belongs to the copy of Polars that is compiled into the plugin, and has the size of the pool of Polars itself, which ``POLARS_MAX_THREADS`` sets.
 
@@ -55,6 +57,8 @@ Every expression is registered as elementwise, with and without ``parallel``, so
 On the threads of the streaming engine the tasks run on the calling thread, because Polars does not let its own functions wait for a thread pool there either.
 ``Contracts::on_streaming_engine`` knows these threads by their name. Polars starts them, so the standard library of the plugin has no name for them, and the function reads the name that Linux keeps in ``/proc/thread-self/comm``.
 On other systems it recognises no thread, and the tasks go to the pool.
+So would they on Linux if a later version of Polars gave these threads another name: no test fails then, because the results are the same, but ``parallel=True`` costs time on the streaming engine.
+Compare the two on the streaming engine when the supported versions of Polars change; ``Contracts::STREAMING_THREADS`` holds the name.
 
 ``src/models.rs``, ``src/implied_volatility.rs``, ``src/greeks.rs`` and ``src/lets_be_rational/`` are ports of the `numba` kernels.
 They keep the order of the floating point operations of the kernels, so that both implementations return the same numbers.

@@ -57,7 +57,7 @@ The results that change are listed first.
 - The greeks tests compare with the scalar functions of vollib, captured before they are patched ([#6](https://github.com/marcdemers/py_vollib_vectorized/issues/6)).
 - The benchmark of the documentation is corrected and measured again.
   Its figure timed 100,000 contracts at the points for 1 and 10 million contracts, and its loops called the patched functions, which take about 7 times longer per contract than the scalar functions of vollib they stood for.
-  Pricing a million contracts and computing their implied volatilities takes about 1.4 seconds with the pandas API, where the fastest loop takes 49.
+  Pricing a million contracts and computing their implied volatilities takes about 0.9 seconds with the pandas API, where the fastest loop takes 44.
 
 ### Added
 

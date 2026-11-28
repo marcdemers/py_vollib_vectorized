@@ -253,8 +253,9 @@ With ``parallel=True`` an expression splits the contracts of each call over ever
     True
 
 Set it on the in-memory engine for a frame in one or a few chunks, and in ``group_by`` and ``over``, where that engine evaluates an expression on whole columns.
-It is not needed where Polars uses every core already, and it did not slow any query of the measurements below down.
+It is not needed where Polars uses every core already: there the measurements below show no difference beyond their noise.
 A call for fewer than 2,048 contracts is computed on one thread with or without it.
+The threads are as many as those of Polars: ``pl.thread_pool_size()`` returns their number, and the environment variable ``POLARS_MAX_THREADS`` sets it before Polars is imported.
 
 The times below are for the implied volatilities of 20 million quotes of US options, in milliseconds, each the best of four runs or more, on a workstation with 64 cores and 128 threads.
 The frame is the one that ``pl.read_parquet`` returned, in 215 chunks, the same frame in four chunks, or in one chunk after ``rechunk()``.
@@ -266,33 +267,37 @@ The frame is the one that ``pl.read_parquet`` returned, in 215 chunks, the same 
       - ``parallel=False``
       - ``parallel=True``
     * - ``select``, 215 chunks
-      - 397
-      - 390
+      - 364
+      - 374
     * - ``select``, four chunks
-      - 1559
-      - 327
+      - 1562
+      - 333
     * - ``select``, one chunk
-      - 6131
-      - 326
+      - 5685
+      - 315
     * - ``select`` on the streaming engine, 215 chunks
-      - 340
-      - 340
+      - 330
+      - 336
     * - ``select`` on the streaming engine, one chunk
-      - 335
-      - 335
+      - 340
+      - 347
     * - ``select`` of the expression ``over("ticker")``, 2 million quotes in 22 chunks
-      - 840
-      - 265
+      - 809
+      - 223
     * - ``group_by("ticker").agg``, 2 million quotes in 22 chunks
-      - 861
-      - 331
+      - 847
+      - 298
 
 On the threads of the streaming engine an expression computes its contracts itself, whatever `parallel` is, as the functions of Polars do.
 It knows these threads by their name, which it can only read on Linux.
 On macOS and Windows, ``parallel=True`` hands the batches of a streaming query to a thread pool instead, which took 19% longer when it was measured on Linux: leave it off with the streaming engine on these systems.
 
-The times below are for one million contracts on a workstation with 64 cores, in milliseconds, each the best of five runs.
-The workstation was running other programs: over three measurements, the times of the expressions on one thread differed by 2% to 13%, and the other times by up to 55%.
+The type of the flags matters in a frame of one chunk.
+Polars converts a Categorical or an Enum column on one thread before it hands the column to a plugin.
+With ``parallel=True``, the Black price of the 20 million contracts in one chunk took 460 ms with Categorical flags and 257 ms with Enum flags, against 141 ms with String flags and 47 ms with flags that are the numbers 1 and -1 in an ``Int8`` column.
+
+The times below are for one million contracts on the same workstation, in milliseconds, each the best of six runs or more.
+The workstation was running other programs: between three measurements of one build, the times of the expressions on one thread differed by up to 8%, and the other times by up to 28%.
 On one thread, the plugin does the work of the pandas functions in about half the time.
 Polars also evaluates the expressions of one ``select`` or ``with_columns`` on separate threads.
 
@@ -305,30 +310,30 @@ Polars also evaluates the expressions of one ``select`` or ``with_columns`` on s
       - ``parallel=True``
       - streaming engine
     * - Black-Scholes price
-      - 215
-      - 96
-      - 32
-      - 18
+      - 200
+      - 82
+      - 10
+      - 14
     * - Implied volatility
-      - 598
-      - 332
-      - 29
-      - 22
+      - 540
+      - 310
+      - 11
+      - 13
     * - Delta
-      - 351
-      - 150
-      - 35
-      - 20
+      - 287
+      - 133
+      - 12
+      - 12
     * - All greeks
-      - 996
-      - 526
-      - 50
-      - 35
+      - 981
+      - 482
+      - 22
+      - 21
     * - ``price_dataframe``, implied volatility and greeks from prices
-      - 1874
-      - 886
-      - 100
-      - 43
+      - 1793
+      - 825
+      - 38
+      - 28
 
 Errors
 ------

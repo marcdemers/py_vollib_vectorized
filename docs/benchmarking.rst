@@ -21,10 +21,10 @@ The compilation of the `numba` kernels, which takes place the first time they ru
 .. image:: _static/benchmark.png
    :width: 100%
 
-For one million contracts, ``apply``, the fastest of the loops, takes 49 seconds.
-The pandas API takes 1.4 seconds, the Polars expressions 0.58 seconds on one thread, and 0.13 seconds with ``parallel=True``.
+For one million contracts, ``apply``, the fastest of the loops, takes 44 seconds.
+The pandas API takes 0.90 seconds, the Polars expressions 0.49 seconds on one thread, and 0.037 seconds with ``parallel=True``.
 
 The times were measured on a workstation with an AMD Ryzen Threadripper PRO 5995WX, which has 64 cores, with Python 3.12, vollib 1.0.11, numba 0.68, pandas 3.1 and Polars 2.2.
-The workstation was running other programs: between two runs of the benchmark, the times of this library for one million contracts differed by 3% to 32%.
+The workstation was running other programs: between runs of the benchmark, the times of this library on one thread differed by up to 34% for one million contracts.
 ``benchmark/benchmark.py`` in the repository measures them.
 :doc:`polars` has the times of the single functions, and says when to use ``parallel=True``.

@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import py_vollib_vectorized
 from py_vollib_vectorized import api, greeks, implied_volatility, models
 
 
@@ -16,7 +17,9 @@ class Documentation:
     pages = ("quick_start.rst", "polars.rst")
 
 
-@pytest.mark.parametrize("module", [models, greeks, implied_volatility, api], ids=lambda module: module.__name__)
+@pytest.mark.parametrize(
+    "module", [py_vollib_vectorized, models, greeks, implied_volatility, api], ids=lambda module: module.__name__
+)
 def test_docstring_examples_show_the_values_the_functions_return(module):
     names = {"np": np, "pd": pd, "price_dataframe": api.price_dataframe, "get_all_greeks": api.get_all_greeks}
     results = doctest.testmod(module, extraglobs=names, optionflags=doctest.NORMALIZE_WHITESPACE)

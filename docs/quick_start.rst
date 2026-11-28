@@ -17,6 +17,12 @@ Upon import, :obj:`py_vollib_vectorized` monkey-patches (i.e. replaces) all rele
 The calculations are therefore much faster and more memory efficient, which is in some cases a benefit, in others a necessity.
 The deprecated :obj:`py_vollib` import name refers to the same functions, so they are patched under both names.
 
+.. warning::
+
+    The patch changes `vollib` for the whole process, not only for the module that imports :obj:`py_vollib_vectorized`.
+    From the import on, a scalar call such as ``vollib.black_scholes.black_scholes('c', 100, 90, .5, .01, .2)`` returns a :obj:`pandas.DataFrame` instead of a float, also in other code of the same process that calls `vollib`.
+    `Using vollib without the patch`_ shows how to turn the patch off.
+
 The example below shows that the monkey-patch is applied to the :meth:`vollib.black_scholes.black_scholes` function.
 You can confirm this by printing the function definition.
 
@@ -44,6 +50,32 @@ They differ from the scalar functions in three ways:
 * By default, a price that has no implied volatility gives NaN and a warning instead of an exception (see `on_error` below).
 * :meth:`vollib.black_scholes_merton.implied_volatility.implied_volatility` takes the dividend yield `q` after `flag`, not before it. Pass both by keyword to write calls that work with and without the patch.
 * For an underlying price of 1 or more, the numerical delta and gamma move the underlying price by 0.01, where the scalar functions move it by 1%. The smaller move is closer to the analytical greeks, and the two can differ in the fourth decimal place.
+
+
+Using vollib without the patch
+------------------------------
+
+Nothing in this library needs the patch.
+:func:`~py_vollib_vectorized.models.vectorized_black_scholes`, :func:`~py_vollib_vectorized.implied_volatility.vectorized_implied_volatility` and the other ``vectorized_`` functions, :func:`~py_vollib_vectorized.api.get_all_greeks`, :func:`~py_vollib_vectorized.api.price_dataframe` and the Polars expressions return the same results with and without it.
+There are two ways to keep the scalar functions of `vollib`:
+
+* Set the environment variable ``PY_VOLLIB_VECTORIZED_PATCH_VOLLIB`` to ``0`` (or ``false``, ``no`` or ``off``) before the first import of :obj:`py_vollib_vectorized`. The import then leaves `vollib` as it is.
+* Call :func:`py_vollib_vectorized.unpatch_vollib` after the import. It puts the scalar functions back, and :func:`py_vollib_vectorized.patch_vollib` applies the patch again.
+
+.. code-block:: python
+
+    >>> import vollib.black_scholes
+    >>> py_vollib_vectorized.unpatch_vollib()
+    >>> print(vollib.black_scholes.black_scholes('c', 100, 90, .5, .01, .2))  # the scalar function of vollib
+    12.11158143496968
+    >>> py_vollib_vectorized.vectorized_black_scholes('c', 100, 90, .5, .01, .2, return_as='numpy')
+    array([12.11158143])
+    >>> py_vollib_vectorized.patch_vollib()
+    >>> vollib.black_scholes.black_scholes('c', 100, 90, .5, .01, .2, return_as='numpy')
+    array([12.11158143])
+
+Both functions act on the modules of `vollib`.
+A name that was bound with ``from vollib... import ...`` keeps the function it was bound to, as ``black_scholes`` does above.
 
 
 Data Format

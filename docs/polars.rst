@@ -21,7 +21,8 @@ Polars is an optional dependency. Install it together with the library:
 Polars 1.0 and later are supported.
 ``import py_vollib_vectorized`` does not import Polars.
 Without Polars, ``import py_vollib_vectorized.polars`` raises an :obj:`ImportError` that shows the command above.
-Like ``import py_vollib_vectorized``, it patches `vollib` (see :doc:`quick_start`).
+Like ``import py_vollib_vectorized``, it patches `vollib` for the whole process.
+The expressions do not need the patch: set the environment variable ``PY_VOLLIB_VECTORIZED_PATCH_VOLLIB`` to ``0`` to import them without it (see :doc:`quick_start`).
 
 Expressions
 -----------

@@ -9,3 +9,12 @@ API functions
    :members:
    :undoc-members:
    :show-inheritance:
+
+The patch of vollib
+===================
+
+Importing :obj:`py_vollib_vectorized` applies the patch, unless the environment variable ``PY_VOLLIB_VECTORIZED_PATCH_VOLLIB`` is ``0`` (see :doc:`../quick_start`).
+
+.. autofunction:: py_vollib_vectorized.patch_vollib
+
+.. autofunction:: py_vollib_vectorized.unpatch_vollib

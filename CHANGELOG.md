@@ -59,6 +59,11 @@ The results that change are listed first.
 - **`parallel=True`** splits the contracts of one Polars expression over every core.
   On one thread, the expressions take about half the time of the pandas functions for a million contracts.
   See the [Polars page](https://py-vollib-vectorized.readthedocs.io/en/latest/polars.html) of the documentation for timings.
+- **The patch of `vollib` can be turned off.**
+  Importing the package still replaces the scalar functions of `vollib` for the whole process, which changes what they return to any other code that calls them.
+  `py_vollib_vectorized.unpatch_vollib()` puts the scalar functions back and `py_vollib_vectorized.patch_vollib()` applies the patch again.
+  With the environment variable `PY_VOLLIB_VECTORIZED_PATCH_VOLLIB=0`, the import does not patch at all.
+  The functions of this package work with and without the patch.
 - Flags can be spelled `c`, `p`, `call` or `put` in any letter case, besides `1` and `-1` ([#9](https://github.com/marcdemers/py_vollib_vectorized/issues/9)).
 - numpy scalars such as `numpy.int64` and `numpy.float32` are accepted wherever a float is.
 

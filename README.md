@@ -7,6 +7,7 @@ The `py_vollib_vectorized` package makes pricing thousands of option contracts a
 It is built on top of the `vollib` library, formerly named `py_vollib`.
 Upon import, it will automatically patch the corresponding `vollib` functions so as to support vectorization.
 The deprecated `py_vollib` import name refers to the same functions, so code that still imports `py_vollib` is patched too.
+The patch changes `vollib` for the whole process; [it can be turned off](#using-vollib-without-the-patch).
 Inputs can then be passed as floats, tuples, lists, `numpy.array`, or `pandas.Series`.
 Automatic broadcasting is performed on the inputs.
 Results returned as `pandas` objects have the index of the `pandas` inputs.
@@ -80,6 +81,25 @@ iv = 0.2  # Implied Volatilities
 
 option_price = vollib.black_scholes.black_scholes(flag, S, K, t, r, iv, return_as='array')  
 # array([12.11158143,  2.02418536])
+```
+
+#### Using `vollib` without the patch
+
+> **The patch applies to the whole process.**
+> After `import py_vollib_vectorized`, a scalar call such as `vollib.black_scholes.black_scholes('c', 100, 90, 0.5, 0.01, 0.2)` returns a `pandas.DataFrame` instead of a float, also in other code of the same process that calls `vollib`.
+
+Nothing in this library needs the patch: the `vectorized_` functions, the utility functions and the Polars expressions below work with and without it.
+To keep the scalar functions of `vollib`, either set the environment variable `PY_VOLLIB_VECTORIZED_PATCH_VOLLIB=0` before the first import, or take the patch back after it:
+
+```python
+import vollib.black_scholes
+import py_vollib_vectorized
+
+py_vollib_vectorized.unpatch_vollib()  # vollib is as it was before the import
+vollib.black_scholes.black_scholes('c', 100, 90, 0.5, 0.01, 0.2)  # 12.11158143496968, a float
+py_vollib_vectorized.vectorized_black_scholes('c', 100, 90, 0.5, 0.01, 0.2, return_as='array')  # array([12.11158143])
+
+py_vollib_vectorized.patch_vollib()  # applies the patch again
 ```
 
 #### Utility functions

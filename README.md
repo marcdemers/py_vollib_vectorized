@@ -102,6 +102,11 @@ py_vollib_vectorized.vectorized_black_scholes('c', 100, 90, 0.5, 0.01, 0.2, retu
 py_vollib_vectorized.patch_vollib()  # applies the patch again
 ```
 
+> **One function takes the interest rate before the time to expiration.**
+> `vectorized_implied_volatility_black(price, F, K, r, t, flag)` keeps the argument order of `vollib.black.implied_volatility.implied_volatility`, and so does the Polars expression `implied_volatility_black`.
+> Every other function takes `t` before `r`, as in `vectorized_implied_volatility(price, S, K, t, r, flag)`.
+> In the wrong order the two give a wrong implied volatility, and no error: pass `r=` and `t=` by keyword.
+
 #### Utility functions
 We also define other utility functions to get all contract prices, implied volatilities, and greeks in a single call.
 

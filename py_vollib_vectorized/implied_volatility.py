@@ -94,13 +94,18 @@ def vectorized_implied_volatility_black(price, F, K, r, t, flag, *, on_error="wa
     Inputs can be lists, tuples, floats, :obj:`pd.Series`, or `numpy.arrays`.
     Broadcasting is applied on the inputs.
     This method should only be used in the black model of pricing.
-    Argument order is kept consistent with that of the `vollib` package.
+
+    .. warning::
+        The interest rate `r` comes **before** the time to expiration `t`: the arguments are `(price, F, K, r, t, flag)`.
+        That is the order of `vollib.black.implied_volatility.implied_volatility`, which this function replaces.
+        `vectorized_implied_volatility` and every other function of this package take `t` before `r`.
+        In the wrong order the two give a wrong implied volatility, and no error: pass them by keyword, as in the last example below.
 
     :param price: The discounted price of the option, as `vectorized_black` returns it.
     :param F: The price of the underlying asset.
     :param K: The strike price.
+    :param r: The Interest Free Rate. It comes before `t`.
     :param t: The annualized time to expiration. Must be positive. For small TTEs, use a small value (1e-3).
-    :param r: The Interest Free Rate.
     :param flag: For each contract, this should be specified as `c` or `call` for a call option and `p` or `put` for a put option (in any letter case), or as 1 and -1.
     :param on_error: What to do when a price is below the intrinsic value or above the maximum price of its contract: "raise" raises an exception, "warn" emits a warning and "ignore" does nothing.
     :param return_as: To return as a :obj:`pd.Series` object, use "series". To return as a :obj:`pd.DataFrame` object, use "dataframe". Any other value will return a :obj:`numpy.array` object. A pandas result has the index of the pandas inputs, which must share one index.
@@ -120,6 +125,8 @@ def vectorized_implied_volatility_black(price, F, K, r, t, flag, *, on_error="wa
     array([0.07758129, 0.08177732])
     >>> py_vollib_vectorized.vectorized_implied_volatility_black(price, F, K, r, t, flag, return_as='numpy')  # equivalent
     array([0.07758129, 0.08177732])
+    >>> py_vollib_vectorized.vectorized_implied_volatility_black(price, F, K, r=.05, t=.5, flag=flag, return_as='numpy')  # by keyword
+    array([0.04889796, 0.05154263])
     """
     return vectorized_implied_volatility(price, F, K, t, r, flag, model="black", on_error=on_error, return_as=return_as,
                                          dtype=dtype)

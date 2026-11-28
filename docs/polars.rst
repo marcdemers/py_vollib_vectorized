@@ -104,6 +104,24 @@ The dividend yield `q` is required by, and only used with, the Black-Scholes-Mer
 Every expression function also takes ``parallel`` (see `Using every core`_).
 See :doc:`pkg_ref/polars` for each function.
 
+.. warning::
+
+    ``implied_volatility_black`` takes the interest rate `r` **before** the time to expiration `t`, as ``vollib.black.implied_volatility.implied_volatility`` and the pandas function do.
+    Every other expression, ``implied_volatility`` included, takes `t` before `r`.
+    In the wrong order the two give a wrong implied volatility, and no error.
+
+Pass `r` and `t` by keyword to keep them apart. With ``model="black"``, ``implied_volatility`` computes the same values in the order of the other functions:
+
+.. code-block:: python
+
+    >>> futures = pl.DataFrame({"flag": ["c", "p"], "F": [95.0, 95.0], "K": [100.0, 90.0], "price": [0.1, 0.1]})
+    >>> black = pvp.implied_volatility_black("price", "F", "K", r=0.05, t=0.5, flag="flag")
+    >>> futures.select(black.round(6)).to_series().to_list()
+    [0.048898, 0.051543]
+    >>> same = pvp.implied_volatility("price", "F", "K", 0.5, 0.05, "flag", model="black")
+    >>> futures.select(same.round(6)).to_series().to_list()
+    [0.048898, 0.051543]
+
 Arguments
 ---------
 

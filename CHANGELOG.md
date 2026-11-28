@@ -52,6 +52,8 @@ The results that change are listed first.
 - `vectorized_implied_volatility` broadcasts a vector of dividend yields against scalar inputs. It raised `IndexError`.
 - `from py_vollib_vectorized import *` works. It raised `AttributeError` because of a missing comma in `__all__`.
 - The docstring example of `vectorized_implied_volatility_black` shows the values the function returns ([#24](https://github.com/marcdemers/py_vollib_vectorized/issues/24)), and the docstring examples are now run as tests.
+- The documentation of `vectorized_implied_volatility_black` lists `r` before `t`, the order of its arguments. It listed `t` first.
+  The docstrings, the quick start, the Polars page and the README now warn that this function and the Polars `implied_volatility_black` take `r` before `t`, as vollib does, where every other function takes `t` first, and show the call with keywords.
 - The greeks tests compare with the scalar functions of vollib, captured before they are patched ([#6](https://github.com/marcdemers/py_vollib_vectorized/issues/6)).
 - The benchmark of the documentation is corrected and measured again.
   Its figure timed 100,000 contracts at the points for 1 and 10 million contracts, and its loops called the patched functions, which take about 7 times longer per contract than the scalar functions of vollib they stood for.

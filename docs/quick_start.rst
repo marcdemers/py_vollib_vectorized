@@ -80,6 +80,29 @@ Both functions act on the modules of `vollib`.
 A name that was bound with ``from vollib... import ...`` keeps the function it was bound to, as ``black_scholes`` does above.
 
 
+Argument order
+------------------------
+
+The functions take the time to expiration `t` before the interest rate `r`, with one exception.
+
+.. warning::
+
+    :func:`~py_vollib_vectorized.implied_volatility.vectorized_implied_volatility_black` takes `r` **before** `t`: its arguments are ``(price, F, K, r, t, flag)``.
+    That is the order of ``vollib.black.implied_volatility.implied_volatility``, which it replaces.
+    :func:`~py_vollib_vectorized.implied_volatility.vectorized_implied_volatility`, the prices and the greeks take `t` before `r`.
+    In the wrong order the two give a wrong implied volatility, and no error.
+
+Pass `r` and `t` by keyword to keep them apart:
+
+.. code-block:: python
+
+    >>> from py_vollib_vectorized import vectorized_implied_volatility_black
+    >>> vectorized_implied_volatility_black(0.10, 95, [100, 90], r=.05, t=.5, flag=['c', 'p'], return_as='numpy')
+    array([0.04889796, 0.05154263])
+    >>> vectorized_implied_volatility_black(0.10, 95, [100, 90], .05, .5, ['c', 'p'], return_as='numpy')  # r, then t
+    array([0.04889796, 0.05154263])
+
+
 Data Format
 ------------------------
 

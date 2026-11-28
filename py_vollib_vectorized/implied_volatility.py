@@ -1,10 +1,9 @@
 import warnings
 import numpy as np
-import pandas as pd
 
 from ._iv_models import implied_volatility_from_a_transformed_rational_guess, forward_price
 from ._model_calls import PricingModel
-from .util.data_format import _preprocess_flags, maybe_format_data_and_broadcast, _check_below_and_above_intrinsic, _check_minus_above_float
+from .util.data_format import PandasResult, _preprocess_flags, maybe_format_data_and_broadcast, _check_below_and_above_intrinsic, _check_minus_above_float
 
 def vectorized_implied_volatility(price, S, K, t, r, flag, q=None, *, on_error="warn",
                                   model="black_scholes", return_as="dataframe",
@@ -23,7 +22,7 @@ def vectorized_implied_volatility(price, S, K, t, r, flag, q=None, *, on_error="
     :param q: The annualized continuous dividend yield. It comes after `flag`, whereas the scalar `vollib.black_scholes_merton.implied_volatility.implied_volatility` takes it before `flag`; pass both by keyword to write calls that work with either.
     :param on_error: What to do when a price is below the intrinsic value or above the maximum price of its contract: "raise" raises an exception, "warn" emits a warning and "ignore" does nothing.
     :param model: Must be one of "black_scholes" or "black_scholes_merton". Use `vectorized_implied_volatility_black` for the Black model.
-    :param return_as: To return as a :obj:`pd.Series` object, use "series". To return as a :obj:`pd.DataFrame` object, use "dataframe". Any other value will return a :obj:`numpy.array` object.
+    :param return_as: To return as a :obj:`pd.Series` object, use "series". To return as a :obj:`pd.DataFrame` object, use "dataframe". Any other value will return a :obj:`numpy.array` object. A pandas result has the index of the pandas inputs, which must share one index.
     :param dtype: Data type.
     :param kwargs: Other keyword arguments are ignored.
     :return: :obj:`pd.Series`, :obj:`pd.DataFrame` or :obj:`numpy.array` object containing the implied volatility for each contract. It is NaN for a price outside those bounds, for a time to expiration, underlying price or strike that is not positive, and for missing inputs.
@@ -41,6 +40,7 @@ def vectorized_implied_volatility(price, S, K, t, r, flag, q=None, *, on_error="
     >>> py_vollib_vectorized.vectorized_implied_volatility(price, S, K, t, r, flag, q=0, model='black_scholes_merton',return_as='numpy')  # equivalent
     array([0.02621257, 0.12585767])
     """
+    inputs = (price, S, K, t, r, flag, q)
     pricing_model = PricingModel.from_name(model)
     flag = _preprocess_flags(flag, dtype)
     if pricing_model is PricingModel.BLACK_SCHOLES_MERTON:
@@ -84,11 +84,7 @@ def vectorized_implied_volatility(price, S, K, t, r, flag, q=None, *, on_error="
     sigma_calc[below_min_float] = np.nan
     sigma_calc[above_max_float] = np.nan
 
-    if return_as == "series":
-        return pd.Series(sigma_calc, name="IV")
-    elif return_as == "dataframe":
-        return pd.DataFrame(sigma_calc, columns=["IV"])
-    return sigma_calc
+    return PandasResult.series(sigma_calc, "IV", return_as, inputs)
 
 
 def vectorized_implied_volatility_black(price, F, K, r, t, flag, *, on_error="warn", return_as="dataframe",
@@ -107,7 +103,7 @@ def vectorized_implied_volatility_black(price, F, K, r, t, flag, *, on_error="wa
     :param r: The Interest Free Rate.
     :param flag: For each contract, this should be specified as `c` or `call` for a call option and `p` or `put` for a put option (in any letter case), or as 1 and -1.
     :param on_error: What to do when a price is below the intrinsic value or above the maximum price of its contract: "raise" raises an exception, "warn" emits a warning and "ignore" does nothing.
-    :param return_as: To return as a :obj:`pd.Series` object, use "series". To return as a :obj:`pd.DataFrame` object, use "dataframe". Any other value will return a :obj:`numpy.array` object.
+    :param return_as: To return as a :obj:`pd.Series` object, use "series". To return as a :obj:`pd.DataFrame` object, use "dataframe". Any other value will return a :obj:`numpy.array` object. A pandas result has the index of the pandas inputs, which must share one index.
     :param dtype: Data type.
     :param kwargs: Other keyword arguments are ignored.
     :return: :obj:`pd.Series`, :obj:`pd.DataFrame` or :obj:`numpy.array` object containing the implied volatility for each contract. It is NaN for a price outside those bounds, for a time to expiration, underlying price or strike that is not positive, and for missing inputs.

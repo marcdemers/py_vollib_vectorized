@@ -80,6 +80,30 @@ Here, the put contract is below the intrinsic price.
 Contracts below intrinsic or above maximum price are returned as NaNs, and so are contracts whose time to expiration, underlying price or strike is not positive.
 The `on_error` argument chooses whether prices outside those bounds also raise an exception, emit a warning (the default), or are ignored.
 
+A result returned as a :obj:`pandas.Series` or a :obj:`pandas.DataFrame` has the index of the pandas inputs.
+It can therefore be assigned to the frame that the inputs come from, whatever the index of that frame:
+
+.. code-block:: python
+
+    >>> from py_vollib_vectorized import vectorized_implied_volatility
+    >>> chain = pd.DataFrame(
+    ...     {"flag": ["c", "p", "c"], "S": 95.0, "K": [100.0, 90.0, 95.0], "t": 0.2, "r": 0.2, "price": [2.9, 0.6, 5.7]},
+    ...     index=["first", "second", "third"],
+    ... )
+    >>> selected = chain.loc[["third", "first"]].copy()
+    >>> selected["IV"] = vectorized_implied_volatility(
+    ...     selected["price"], selected["S"], selected["K"], selected["t"], selected["r"], selected["flag"],
+    ...     return_as="series",
+    ... )
+    >>> selected["IV"].round(6)
+    third    0.212493
+    first    0.200261
+    Name: IV, dtype: float64
+
+The inputs are combined by position, not by label, so pandas inputs that have one value per contract must share one index.
+With different indexes the functions raise a :obj:`ValueError` instead of labelling the result with one of them: pass the values of such inputs, as in ``selected["K"].to_numpy()``.
+A pandas input of one value that is broadcast, such as `t` in the first example, labels no contract, and a result returned as a :obj:`numpy.array` has no labels at all.
+
 
 Polars
 ------------------------

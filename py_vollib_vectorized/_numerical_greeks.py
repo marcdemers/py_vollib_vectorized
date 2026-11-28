@@ -5,9 +5,8 @@ Every kernel takes the pricing model, then one array per contract field. ``bs`` 
 0 for Black, ``r`` for Black-Scholes and ``r - q`` for Black-Scholes-Merton.
 """
 import numpy as np
-import pandas as pd
 
-from py_vollib_vectorized.util.data_format import _preprocess_flags, maybe_format_data_and_broadcast
+from py_vollib_vectorized.util.data_format import PandasResult, _preprocess_flags, maybe_format_data_and_broadcast
 from py_vollib_vectorized.util.jit_helper import maybe_jit
 from ._model_calls import PricingModel, discounted_black, black_scholes, black_scholes_merton
 
@@ -121,11 +120,7 @@ class NumericalGreek:
     @classmethod
     def evaluate(cls, flag, S, K, t, r, sigma, q, model, return_as, dtype):
         values = cls.kernel(*cls.kernel_arguments(flag, S, K, t, r, sigma, q, model, dtype))
-        if return_as == "series":
-            return pd.Series(values, name=cls.name)
-        elif return_as == "dataframe":
-            return pd.DataFrame(values, columns=[cls.name])
-        return values
+        return PandasResult.series(values, cls.name, return_as, (flag, S, K, t, r, sigma, q))
 
 
 class Delta(NumericalGreek):

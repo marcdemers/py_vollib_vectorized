@@ -16,35 +16,35 @@ class VectorizedCalls:
         return contracts["q"] if model == "black_scholes_merton" else None
 
     @classmethod
-    def prices(cls, model, contracts):
+    def prices(cls, model, contracts, return_as="numpy"):
         arguments = [contracts[column] for column in ("flag", "S", "K", "t", "r", "sigma")]
         if model == "black_scholes_merton":
             arguments.append(contracts["q"])
-        return cls.price_functions[model](*arguments, return_as="numpy")
+        return cls.price_functions[model](*arguments, return_as=return_as)
 
     @classmethod
-    def implied_volatilities(cls, model, contracts, prices, on_error="warn"):
+    def implied_volatilities(cls, model, contracts, prices, on_error="warn", return_as="numpy"):
         if model == "black":
             return vectorized_implied_volatility_black(
                 prices, contracts["S"], contracts["K"], contracts["r"], contracts["t"], contracts["flag"],
-                on_error=on_error, return_as="numpy",
+                on_error=on_error, return_as=return_as,
             )
         return vectorized_implied_volatility(
             prices, contracts["S"], contracts["K"], contracts["t"], contracts["r"], contracts["flag"],
-            q=cls.dividend(model, contracts), model=model, on_error=on_error, return_as="numpy",
+            q=cls.dividend(model, contracts), model=model, on_error=on_error, return_as=return_as,
         )
 
     @classmethod
-    def greek(cls, model, name, contracts):
+    def greek(cls, model, name, contracts, return_as="numpy"):
         function = getattr(py_vollib_vectorized, f"vectorized_{name}")
         return function(
             contracts["flag"], contracts["S"], contracts["K"], contracts["t"], contracts["r"], contracts["sigma"],
-            cls.dividend(model, contracts), model=model, return_as="numpy",
+            cls.dividend(model, contracts), model=model, return_as=return_as,
         )
 
     @classmethod
-    def all_greeks(cls, model, contracts):
+    def all_greeks(cls, model, contracts, return_as="dict"):
         return get_all_greeks(
             contracts["flag"], contracts["S"], contracts["K"], contracts["t"], contracts["r"], contracts["sigma"],
-            cls.dividend(model, contracts), model=model, return_as="dict",
+            cls.dividend(model, contracts), model=model, return_as=return_as,
         )

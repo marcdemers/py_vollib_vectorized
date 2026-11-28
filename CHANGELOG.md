@@ -35,6 +35,9 @@ The results that change are listed first.
   Python 3.10 to 3.15 are tested ([#17](https://github.com/marcdemers/py_vollib_vectorized/issues/17)).
 - `price_dataframe` returns results in the row order of the input for any index.
   With duplicated labels, such as calls and puts concatenated, puts received the implied volatility and greeks of calls ([#16](https://github.com/marcdemers/py_vollib_vectorized/issues/16)); with other non-default indexes the results were NaN.
+- Results returned as a `pandas.Series` or a `pandas.DataFrame` have the index of the pandas inputs.
+  They had the positions 0, 1, 2... as index, so assigning a result to a frame whose rows were filtered or reordered put the values on the wrong rows, or NaN in their place.
+  The inputs are still combined by position: pandas inputs with different indexes now raise `ValueError` when the result is a pandas object. Pass their values, such as `S.to_numpy()`, or ask for `return_as="numpy"`.
 - One contract no longer raises `ZeroDivisionError` for the whole call.
   A price with a zero strike, and an implied volatility with a zero strike, underlying price or time to expiration, are NaN for that contract.
 - `vectorized_implied_volatility` broadcasts a vector of dividend yields against scalar inputs. It raised `IndexError`.

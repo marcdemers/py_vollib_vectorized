@@ -7,7 +7,7 @@ import pandas as pd
 from ._numerical_greeks import NumericalGreek, Delta, Gamma, Theta, Rho, Vega
 from .models import vectorized_black, vectorized_black_scholes, vectorized_black_scholes_merton
 from .implied_volatility import vectorized_implied_volatility
-from .util.data_format import _preprocess_flags, maybe_format_data_and_broadcast, _validate_df_col
+from .util.data_format import PandasResult, _preprocess_flags, maybe_format_data_and_broadcast, _validate_df_col
 
 
 def price_dataframe(df, *, flag_col=None, underlying_price_col=None, strike_col=None, annualized_tte_col=None,
@@ -133,7 +133,7 @@ def get_all_greeks(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", r
     :param sigma: The Implied Volatility.
     :param q: The annualized continuous dividend yield.
     :param model: Must be one of 'black', 'black_scholes' or 'black_scholes_merton'.
-    :param return_as: To return as a :obj:`pd.DataFrame` object, use "dataframe". To return as a `json` object, use "json". Any other value will return a python dictionary.
+    :param return_as: To return as a :obj:`pd.DataFrame` object, use "dataframe". To return as a `json` object, use "json". Any other value will return a python dictionary. The DataFrame has the index of the pandas inputs, which must share one index.
     :param dtype: Data type.
     :return: :obj:`pd.DataFrame`, :obj:`json` string, or :obj:`dict` object containing the greeks for each contract.
 
@@ -154,7 +154,7 @@ def get_all_greeks(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", r
     greeks = {greek.name: greek.kernel(*arguments) for greek in (Delta, Gamma, Theta, Rho, Vega)}
 
     if return_as == "dataframe":
-        return pd.DataFrame.from_dict(greeks)
+        return PandasResult.frame(greeks, (flag, S, K, t, r, sigma, q))
     elif return_as == "json":
         return json.dumps({k: v.tolist() for k, v in greeks.items()})
     return greeks

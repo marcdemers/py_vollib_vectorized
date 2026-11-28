@@ -46,6 +46,43 @@ def maybe_format_data_and_broadcast(*all_data, dtype):
     return [np.array(a, dtype=dtype) for a in np.broadcast_arrays(*data_numpy)]
 
 
+class PandasResult:
+    """The values of one result as the object that `return_as` asks for."""
+
+    different_indexes = (
+        "The pandas inputs have different indexes, so the contracts have no row labels to return. "
+        "Give the inputs the same index, or pass their values, such as `S.to_numpy()`, to combine them by position."
+    )
+
+    @classmethod
+    def index(cls, inputs, length):
+        """
+        Returns the index shared by the pandas inputs that hold one value per contract, or None when no
+        input does. A pandas input of one value that is broadcast against longer inputs labels no contract.
+        """
+        indexes = [data.index for data in inputs if isinstance(data, (pd.Series, pd.DataFrame)) and len(data) == length]
+        if not indexes:
+            return None
+        if not all(indexes[0].equals(index) for index in indexes[1:]):
+            raise ValueError(cls.different_indexes)
+        return indexes[0]
+
+    @classmethod
+    def series(cls, values, name, return_as, inputs):
+        """Returns `values` as a Series or a one-column DataFrame named `name`, labelled like `inputs`, or as they are."""
+        if return_as == "series":
+            return pd.Series(values, index=cls.index(inputs, len(values)), name=name)
+        elif return_as == "dataframe":
+            return pd.DataFrame(values, index=cls.index(inputs, len(values)), columns=[name])
+        return values
+
+    @classmethod
+    def frame(cls, columns, inputs):
+        """Returns the arrays of `columns`, a dictionary, as the columns of a DataFrame labelled like `inputs`."""
+        length = len(next(iter(columns.values())))
+        return pd.DataFrame(columns, index=cls.index(inputs, length))
+
+
 def _report_invalid_contracts(invalid, description, exception, on_error):
     if on_error == "ignore" or not np.any(invalid):
         return

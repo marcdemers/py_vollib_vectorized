@@ -9,6 +9,7 @@ Upon import, it will automatically patch the corresponding `vollib` functions so
 The deprecated `py_vollib` import name refers to the same functions, so code that still imports `py_vollib` is patched too.
 Inputs can then be passed as floats, tuples, lists, `numpy.array`, or `pandas.Series`.
 Automatic broadcasting is performed on the inputs.
+Results returned as `pandas` objects have the index of the `pandas` inputs.
 
 On top of vectorization, modifications to vollib include additional `numba` speedups; as such, `numba` is required.
 These speedups make `py_vollib_vectorized` the fastest library for pricing option contracts.

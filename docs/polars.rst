@@ -19,6 +19,7 @@ Polars is an optional dependency. Install it together with the library:
     pip install "py_vollib_vectorized[polars]"
 
 Polars 1.0 and later are supported.
+In Polars 1.3.0 the expressions fail in ``group_by`` and ``over`` with ``this expression cannot run in the group_by context``, as the expressions of other plugins do: use another release there.
 ``import py_vollib_vectorized`` does not import Polars.
 Without Polars, ``import py_vollib_vectorized.polars`` raises an :obj:`ImportError` that shows the command above.
 Like ``import py_vollib_vectorized``, it patches `vollib` for the whole process.

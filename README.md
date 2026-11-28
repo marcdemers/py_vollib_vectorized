@@ -183,7 +183,8 @@ pvp.price_dataframe(df, flag_col="flag", underlying_price_col="S", strike_col="K
 ```
 
 The expressions return the same numbers as the functions above.
-They return null where an input is null, and NaN, without a warning, for a price that has no implied volatility.
+They return null where an input is null.
+A price that has no implied volatility gives null as well, without a warning, where the functions above give NaN.
 
 See the [documentation](https://py-vollib-vectorized.readthedocs.io/en/latest) for more details.
 

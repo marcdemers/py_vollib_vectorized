@@ -131,7 +131,7 @@ A null in any input gives a null for that contract, for a Struct and for each of
 This differs from the pandas functions, which raise an exception when a flag is missing.
 
 NaN is a number to Polars, not a missing value.
-A contract with a NaN input is computed, and its result is the one of the pandas functions: NaN, except for the delta and the gamma of a contract at expiration (`t` equal to 0), which only compare `S` and `K`.
+The price and the greeks of a contract with a NaN input are computed, and the result is the one of the pandas functions: NaN, except for the delta and the gamma of a contract at expiration (`t` equal to 0), which only compare `S` and `K`.
 
 .. code-block:: python
 
@@ -139,7 +139,9 @@ A contract with a NaN input is computed, and its result is the one of the pandas
     >>> gaps.select(pvp.black_scholes("flag", "S", "K", 0.5, 0.01, 0.2).round(6)).to_series().to_list()
     [8.647694, None, nan]
 
-A price that has no implied volatility gives NaN: a price below the intrinsic value or above the maximum price of its contract, and a contract whose time to expiration, underlying price or strike is not positive.
+An implied volatility is never NaN: it is null where there is none.
+That is for a price below the intrinsic value or above the maximum price of its contract, for a contract whose time to expiration, underlying price or strike is not positive, and for a contract with a NaN input.
+The pandas functions return NaN for these contracts. Polars takes NaN for the greatest number when it compares and sorts, and gives NaN for the mean of a column that holds one, so that a NaN would be counted among the highest volatilities; a null is left out.
 There is no `on_error` argument, and no warning or exception for such prices.
 Below, a call on an underlying at 100 struck at 80 cannot be worth 1 or 150:
 
@@ -148,7 +150,13 @@ Below, a call on an underlying at 100 struck at 80 cannot be worth 1 or 150:
     >>> quotes = pl.DataFrame({"price": [1.0, 21.5, 150.0]})
     >>> volatility = pvp.implied_volatility("price", 100.0, 80.0, 0.5, 0.01, pl.lit("c"))
     >>> quotes.select(volatility.round(6)).to_series().to_list()
+    [None, 0.280974, None]
+    >>> quotes.filter(volatility > 0.2).height
+    1
+    >>> quotes.select(volatility.fill_null(float("nan")).round(6)).to_series().to_list()
     [nan, 0.280974, nan]
+
+``fill_null(float("nan"))``, as in the last line, gives the values of the pandas functions.
 
 Lazy queries, groups and filters
 --------------------------------
@@ -201,11 +209,12 @@ It takes the keyword arguments of the pandas :func:`~py_vollib_vectorized.api.pr
      {'IV': 0.215134, 'delta': 0.441936, 'vega': 0.279086},
      {'IV': 0.218821, 'delta': -0.306495, 'vega': 0.248176}]
 
-It differs from the pandas function in three ways:
+It differs from the pandas function in four ways:
 
 * The result is the frame with the new columns, where the pandas function returns the new columns alone unless `inplace` is set. A LazyFrame stays lazy.
 * The arguments that name columns also accept expressions and numbers, such as the rate above.
 * A new column replaces a column of the frame that has its name. Every value is computed from the columns of the input frame first.
+* A price that has no implied volatility gives a null in ``IV`` and in the five greeks, which are computed from it. The pandas function gives NaN, except for the delta and the gamma of a contract at expiration, which need no volatility.
 
 Using every core
 ----------------

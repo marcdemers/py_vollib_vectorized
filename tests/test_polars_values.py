@@ -67,6 +67,15 @@ class TestSameNumbersAsThePandasApi:
         assert 0.2 < np.isnan(expected).mean() < 0.8
         assert_array_equal(actual, expected)
 
+    def test_an_implied_volatility_that_the_pandas_api_gives_as_nan_is_null(self, model, branches):
+        prices = OptionPrices.around_the_model_price(model, branches)
+        expected = VectorizedCalls.implied_volatilities(model, branches, prices, on_error="ignore")
+        frame = PolarsCalls.frame(branches, price=prices)
+        volatilities = frame.select(PolarsCalls.implied_volatility(model)).to_series()
+        assert 0.2 < np.isnan(expected).mean() < 0.8
+        assert_array_equal(volatilities.is_null().to_numpy(), np.isnan(expected))
+        assert volatilities.is_nan().sum() == 0
+
     def test_implied_volatilities_with_discounting(self, model, branches):
         prices = OptionPrices.around_the_model_price(model, branches)
         expected = VectorizedCalls.implied_volatilities(model, branches, prices, on_error="ignore")

@@ -17,7 +17,7 @@ def implied_volatility(price: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, r
     """
     An extremely fast, efficient and accurate Implied Volatility calculator for option/future contracts.
     Every argument but `model` and `parallel` is a column name, an expression or a number, and numbers are broadcast.
-    There is no `on_error` argument: a price that has no implied volatility gives NaN, and never an error or a warning.
+    There is no `on_error` argument: a price that has no implied volatility gives a null, and never an error or a warning.
 
     :param price: The price of the option. With the Black model, the discounted price, as `black` returns it.
     :param S: The price of the underlying asset.
@@ -28,7 +28,7 @@ def implied_volatility(price: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, r
     :param q: The annualized continuous dividend yield. Required by, and only used with, the Black-Scholes-Merton model.
     :param model: Must be one of 'black', 'black_scholes' or 'black_scholes_merton'.
     :param parallel: Whether the expression itself splits the contracts of each call over every core. Set it on the in-memory engine for a frame in one or a few chunks, and in `group_by` and `over`. It is not needed for a frame in many chunks or with the streaming engine, where Polars uses every core already.
-    :return: A Float64 expression named `IV`: the implied volatility of each contract. It is NaN for a price below the intrinsic value or above the maximum price of its contract and for a time to expiration, underlying price or strike that is not positive, and null where an input is null.
+    :return: A Float64 expression named `IV`: the implied volatility of each contract. It is null where there is none: for a price below the intrinsic value or above the maximum price of its contract, for a time to expiration, underlying price or strike that is not positive, and where an input is null or NaN. It is never NaN, which the pandas functions return for these contracts.
 
     >>> import polars as pl
     >>> import py_vollib_vectorized.polars as pvp
@@ -54,7 +54,7 @@ def implied_volatility_black(price: IntoExpr, F: IntoExpr, K: IntoExpr, r: IntoE
     :param t: The annualized time to expiration. Must be positive. For small TTEs, use a small value (1e-3).
     :param flag: For each contract, `c` or `call` for a call option and `p` or `put` for a put option (in any letter case), or 1 and -1. A string is a column name: use `pl.lit("c")` for a constant flag.
     :param parallel: Whether the expression itself splits the contracts of each call over every core. Set it on the in-memory engine for a frame in one or a few chunks, and in `group_by` and `over`. It is not needed for a frame in many chunks or with the streaming engine, where Polars uses every core already.
-    :return: A Float64 expression named `IV`: the implied volatility of each contract. It is NaN for a price below the intrinsic value or above the maximum price of its contract and for a time to expiration, underlying price or strike that is not positive, and null where an input is null.
+    :return: A Float64 expression named `IV`: the implied volatility of each contract. It is null where there is none: for a price below the intrinsic value or above the maximum price of its contract, for a time to expiration, underlying price or strike that is not positive, and where an input is null or NaN. It is never NaN, which the pandas functions return for these contracts.
 
     >>> import polars as pl
     >>> import py_vollib_vectorized.polars as pvp

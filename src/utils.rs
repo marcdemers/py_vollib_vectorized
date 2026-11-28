@@ -260,14 +260,43 @@ impl Values<'_> {
     }
 }
 
+/// What a kernel returns for one contract: its `N` values, or nothing for a contract that has none.
+trait Outcome<const N: usize> {
+    /// Whether the kernel has values for every contract. Its rows are then null where an input is
+    /// null and nowhere else, and no bit is kept for them.
+    const ALWAYS: bool;
+
+    fn values(self) -> Option<[f64; N]>;
+}
+
+impl<const N: usize> Outcome<N> for [f64; N] {
+    const ALWAYS: bool = true;
+
+    #[inline]
+    fn values(self) -> Option<[f64; N]> {
+        Some(self)
+    }
+}
+
+impl<const N: usize> Outcome<N> for Option<[f64; N]> {
+    const ALWAYS: bool = false;
+
+    #[inline]
+    fn values(self) -> Option<[f64; N]> {
+        self
+    }
+}
+
 /// A run of rows of one chunk, from the row `first` on, with the place of their results: one slice
-/// per value of the kernel. `validity` holds the rows of the chunk for which every input has a
-/// value, or `None` when that is every row.
+/// per value of the kernel and, for a kernel that does not always have values, one bit per row
+/// that is set for the rows that have a result. `validity` holds the rows of the chunk for which
+/// every input has a value, or `None` when that is every row.
 struct Task<'a, const N: usize> {
     chunk: usize,
     first: usize,
     validity: Option<&'a Bitmap>,
     outputs: [&'a mut [MaybeUninit<f64>]; N],
+    has_result: &'a mut [u8],
 }
 
 /// The results for one chunk: one column per value of the kernel, and the rows that are not null,
@@ -289,6 +318,7 @@ pub struct Contracts {
 
 impl Contracts {
     pub const WIDTH: usize = 7;
+    /// A multiple of 8, so that no two tasks write to the same byte of the bits of their rows.
     const ROWS_PER_TASK: usize = 1024;
     const STREAMING_THREADS: &'static str = "async-executor";
 
@@ -374,13 +404,20 @@ impl Contracts {
         ON_STREAMING_ENGINE.with(|on_streaming_engine| *on_streaming_engine)
     }
 
-    /// Writes the values of `kernel` for the rows of `task`, and 0 for the rows that are null.
-    fn fill<const N: usize>(&self, task: Task<'_, N>, kernel: &(impl Fn(&Row) -> [f64; N] + Sync)) -> PolarsResult<()> {
+    /// Writes the values of `kernel` for the rows of `task`, and 0 for the rows that are null: those
+    /// without a value for every input, and those for which `kernel` has no values. A kernel that
+    /// does not always have values also has the bits of the rows with a result set.
+    fn fill<const N: usize, R: Outcome<N>>(
+        &self,
+        task: Task<'_, N>,
+        kernel: &(impl Fn(&Row) -> R + Sync),
+    ) -> PolarsResult<()> {
         let Task {
             chunk,
             first,
             validity,
             mut outputs,
+            has_result,
         } = task;
         let rows = first..first + outputs[0].len();
         let mut columns: [Option<Cow<[f64]>>; Self::WIDTH] = Default::default();
@@ -397,10 +434,13 @@ impl Contracts {
             });
         for (offset, row) in rows.enumerate() {
             let results = match validity {
-                Some(mask) if !mask.get_bit(row) => [0.0; N],
-                _ => kernel(&std::array::from_fn(|position| values[position].at(offset))),
+                Some(mask) if !mask.get_bit(row) => None,
+                _ => kernel(&std::array::from_fn(|position| values[position].at(offset))).values(),
             };
-            for (output, result) in outputs.iter_mut().zip(results) {
+            if !R::ALWAYS && results.is_some() {
+                has_result[offset / 8] |= 1 << (offset % 8);
+            }
+            for (output, result) in outputs.iter_mut().zip(results.unwrap_or([0.0; N])) {
                 output[offset].write(result);
             }
         }
@@ -408,30 +448,34 @@ impl Contracts {
     }
 
     /// Applies `kernel` to every contract that has a value for every input, and returns the results
-    /// for each chunk of the output. With several errors, the error is the one of the first row
-    /// that has one.
-    fn outputs<const N: usize>(&self, kernel: impl Fn(&Row) -> [f64; N] + Sync) -> PolarsResult<Vec<Output<N>>> {
-        let mut outputs: Vec<Output<N>> = self
-            .chunk_lengths
-            .iter()
-            .enumerate()
-            .map(|(chunk, &length)| Output {
-                columns: std::array::from_fn(|_| Vec::with_capacity(length)),
-                validity: self.validity(chunk),
-            })
+    /// for each chunk of the output. A contract for which `kernel` has no values is null, like one
+    /// that has a null input. With several errors, the error is the one of the first row that has
+    /// one.
+    fn outputs<const N: usize, R: Outcome<N>>(
+        &self,
+        kernel: impl Fn(&Row) -> R + Sync,
+    ) -> PolarsResult<Vec<Output<N>>> {
+        let validities: Vec<Option<Bitmap>> = (0..self.chunk_lengths.len())
+            .map(|chunk| self.validity(chunk))
             .collect();
+        let allocate = |&length: &usize| {
+            let columns: [Vec<f64>; N] = std::array::from_fn(|_| Vec::with_capacity(length));
+            (columns, vec![0u8; if R::ALWAYS { 0 } else { length.div_ceil(8) }])
+        };
+        let mut results: Vec<([Vec<f64>; N], Vec<u8>)> = self.chunk_lengths.iter().map(allocate).collect();
         let mut tasks = Vec::new();
-        for (chunk, (output, &length)) in outputs.iter_mut().zip(&self.chunk_lengths).enumerate() {
-            let mut blocks = output
-                .columns
+        for (chunk, ((columns, has_result), &length)) in results.iter_mut().zip(&self.chunk_lengths).enumerate() {
+            let mut blocks = columns
                 .each_mut()
                 .map(|column| column.spare_capacity_mut()[..length].chunks_mut(Self::ROWS_PER_TASK));
+            let mut bits = has_result.chunks_mut(Self::ROWS_PER_TASK / 8);
             for first in (0..length).step_by(Self::ROWS_PER_TASK) {
                 tasks.push(Task {
                     chunk,
                     first,
-                    validity: output.validity.as_ref(),
+                    validity: validities[chunk].as_ref(),
                     outputs: blocks.each_mut().map(|block| block.next().unwrap_or_default()),
+                    has_result: bits.next().unwrap_or_default(),
                 });
             }
         }
@@ -444,20 +488,29 @@ impl Contracts {
         if let Some(error) = error {
             return Err(error);
         }
-        for (output, &length) in outputs.iter_mut().zip(&self.chunk_lengths) {
-            for column in &mut output.columns {
-                // SAFETY: the tasks cover the first `length` values of each column of each chunk, and a
-                // task that returns no error, as all of them did, has written every value it covers.
-                unsafe { column.set_len(length) };
-            }
-        }
-        Ok(outputs)
+        let outputs = results.into_iter().zip(validities).zip(&self.chunk_lengths);
+        Ok(outputs
+            .map(|(((mut columns, has_result), validity), &length)| {
+                for column in &mut columns {
+                    // SAFETY: the tasks cover the first `length` values of each column of each chunk, and
+                    // a task that returns no error, as all of them did, has written every value it covers.
+                    unsafe { column.set_len(length) };
+                }
+                if R::ALWAYS {
+                    return Output { columns, validity };
+                }
+                let has_result = Bitmap::from_u8_vec(has_result, length);
+                Output {
+                    columns,
+                    validity: (has_result.unset_bits() > 0).then_some(has_result),
+                }
+            })
+            .collect())
     }
 
-    /// A Float64 column with one value of `kernel` per contract, null where an input is null.
-    pub fn float_series(&self, kernel: impl Fn(&Row) -> f64 + Sync) -> PolarsResult<Series> {
-        let outputs = self.outputs(|row| [kernel(row)])?;
-        let arrays = outputs.into_iter().map(|output| {
+    /// A Float64 column of the values of `kernel`, which returns one value per contract or none.
+    fn float_column<R: Outcome<1>>(&self, kernel: impl Fn(&Row) -> R + Sync) -> PolarsResult<Series> {
+        let arrays = self.outputs(kernel)?.into_iter().map(|output| {
             let Output {
                 columns: [values],
                 validity,
@@ -465,6 +518,17 @@ impl Contracts {
             PrimitiveArray::from_vec(values).with_validity(validity)
         });
         Ok(Float64Chunked::from_chunk_iter(self.name.clone(), arrays).into_series())
+    }
+
+    /// A Float64 column with one value of `kernel` per contract, null where an input is null.
+    pub fn float_series(&self, kernel: impl Fn(&Row) -> f64 + Sync) -> PolarsResult<Series> {
+        self.float_column(|row| [kernel(row)])
+    }
+
+    /// A Float64 column with the value of `kernel` for each contract, null where an input is null
+    /// and where `kernel` has no value.
+    pub fn optional_float_series(&self, kernel: impl Fn(&Row) -> Option<f64> + Sync) -> PolarsResult<Series> {
+        self.float_column(|row| kernel(row).map(|value| [value]))
     }
 
     /// A Struct column with one Float64 field per value of `kernel`, null where an input is null.

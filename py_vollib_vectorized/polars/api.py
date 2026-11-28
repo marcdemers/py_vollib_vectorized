@@ -61,6 +61,7 @@ def price_dataframe(df: pl.DataFrame | pl.LazyFrame, *, flag_col: IntoExpr | Non
     Specifying a `sigma_col` will add the option prices and greeks.
     Specifying a `price_col` will add implied volatilities and greeks.
     Specifying both will add only greeks.
+    A price that has no implied volatility gives a null implied volatility and null greeks, where the pandas `price_dataframe` gives NaN (and the delta and the gamma of a contract at expiration).
     The columns are added to the frame, where the pandas `price_dataframe` returns them on their own by default.
     A column of the frame that has the name of an added column is replaced, after every value is computed from the columns of `df`.
 

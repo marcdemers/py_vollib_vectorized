@@ -94,16 +94,34 @@ class TestMissingValues:
             result = frame.with_columns(pl.lit(None).alias(name)).select(PolarsCalls.expression(model, function))
             assert result.to_series().null_count() == frame.height, name
 
-    def test_nan_is_not_a_missing_value(self, model, function):
+
+@pytest.mark.parametrize("model", UpstreamReference.model_names)
+class TestNaN:
+    """NaN is a number to Polars, not a missing value: a contract with a NaN input is computed."""
+
+    row = 1
+    in_that_row_only = [False, True, False, False, False, False]
+
+    @classmethod
+    def results(cls, model, function):
+        """The name of each numeric input of `function`, with its results when that input is NaN in one row."""
         frame = Chain.priced(model)
         expression = PolarsCalls.expression(model, function)
         for name in PolarsCalls.input_names(model, function):
-            if name == "flag":
-                continue
-            result = Chain.with_value(frame, name, 1, float("nan")).select(expression)
+            if name != "flag":
+                yield name, Chain.with_value(frame, name, cls.row, float("nan")).select(expression)
+
+    @pytest.mark.parametrize("function", [name for name in PolarsCalls.function_names if name != "implied_volatility"])
+    def test_prices_and_greeks_of_nan_are_nan(self, model, function):
+        for name, result in self.results(model, function):
             assert result.to_series().null_count() == 0, name
             values = result.unnest("greeks") if function == "all_greeks" else result
-            assert all(column.is_nan().to_list() == [False, True, False, False, False, False] for column in values), name
+            assert all(column.is_nan().to_list() == self.in_that_row_only for column in values), name
+
+    def test_nan_has_no_implied_volatility(self, model):
+        for name, result in self.results(model, "implied_volatility"):
+            assert result.to_series().is_null().to_list() == self.in_that_row_only, name
+            assert result.to_series().is_nan().sum() == 0, name
 
 
 def test_the_fields_of_a_null_struct_are_null():

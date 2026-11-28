@@ -56,6 +56,30 @@ class TestFramesOfSeveralChunks:
         assert_frame_equal(actual, expected, check_exact=True)
 
 
+@pytest.mark.parametrize("model", UpstreamReference.model_names)
+class TestPricesWithoutAnImpliedVolatility:
+    """A price that has no implied volatility gives a null in whichever task, chunk and thread it is computed."""
+
+    factors = (1.0, 0.25, 0.999, 1.001, 4.0)
+
+    @pytest.mark.parametrize("engine, parallel", TestFramesOfSeveralChunks.ways)
+    def test_the_nulls_are_those_of_one_chunk(self, model, engine, parallel):
+        names = PolarsCalls.input_names(model, "implied_volatility")
+        factors = pl.Series(np.resize(self.factors, Pieces.rows))
+        frame = Pieces.contracts(model, "implied_volatility").with_columns(pl.col("price") * factors)
+        expected = frame.select(PolarsCalls.implied_volatility(model))
+        without_an_input = frame.select(pl.any_horizontal(pl.col(name).is_null() for name in names)).to_series().sum()
+        assert without_an_input < expected.to_series().null_count() < Pieces.rows
+        assert expected.to_series().is_nan().sum() == 0
+        pieces = Pieces.of(frame)
+        actual = Engines.select(pieces, PolarsCalls.implied_volatility(model, parallel=parallel), engine)
+        assert_frame_equal(actual, expected, check_exact=True)
+        columns = [pieces[name] for name in names]
+        in_one_call = pl.select(PolarsCalls.expression(model, "implied_volatility", columns, parallel=parallel))
+        assert Pieces.chunk_lengths(in_one_call.to_series()) == list(Pieces.lengths)
+        assert_frame_equal(in_one_call, expected, check_exact=True)
+
+
 @pytest.mark.parametrize("function", PolarsCalls.function_names)
 @pytest.mark.parametrize("parallel", [False, True])
 class TestWholeColumnsOfSeveralChunks:

@@ -67,9 +67,13 @@ class TestSameNumbersAsThePandasFunction:
         contracts["price"] = VectorizedCalls.prices(model, contracts)
         added = ["IV", *OptionFrame.greek_columns]
         result = OptionFrame.price(PolarsCalls.frame(contracts), model, price_col="price")
+        expected = OptionFrame.price_with_pandas(contracts, model, price_col="price")
         assert result.columns == [*contracts.columns, *added]
-        assert 0.5 < result["IV"].is_finite().mean() < 1.0
-        OptionFrame.assert_same_values(result, OptionFrame.price_with_pandas(contracts, model, price_col="price"), added)
+        found = result["IV"].is_not_null().to_numpy()
+        assert 0.5 < found.mean() < 1.0
+        assert_array_equal(found, expected["IV"].notna())
+        assert all(result[column].null_count() == (~found).sum() for column in added)
+        OptionFrame.assert_same_values(result.filter(pl.Series(found)), expected[found], added)
 
     def test_price_column_with_discounting(self, model, contracts, upstream):
         priced_contracts = contracts.assign(price=upstream.prices(model, contracts))

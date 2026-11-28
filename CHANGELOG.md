@@ -63,7 +63,8 @@ The results that change are listed first.
   `py_vollib_vectorized.polars` has the functions of the pandas API as [Polars](https://pola.rs) expressions: `black`, `black_scholes`, `black_scholes_merton`, `implied_volatility`, `implied_volatility_black`, `delta`, `gamma`, `theta`, `rho`, `vega`, `all_greeks`, which returns the five greeks in one Struct column, and `price_dataframe` for DataFrames and LazyFrames.
   They take column names, expressions or numbers, and work wherever Polars evaluates expressions: in eager and lazy queries, on the in-memory and the streaming engine, in `select`, `with_columns`, `filter`, `group_by` and `over`.
   A plugin written in Rust evaluates them. It follows the design of [polars_ds](https://github.com/abstractqqq/polars_ds_extension), and it is a port of the numba kernels behind the pandas API, so it returns the same numbers.
-  A null input gives a null, and a price that has no implied volatility gives NaN without a warning.
+  A null input gives a null.
+  A price that has no implied volatility gives a null as well, without a warning, where the pandas functions give NaN: Polars takes NaN for the greatest number when it compares and sorts.
   Polars is optional: `pip install "py_vollib_vectorized[polars]"` installs it, and Polars 1.0 or later is supported.
 - **`parallel=True`** splits the contracts of one Polars expression over every core.
   Set it for frames in one or a few chunks on the in-memory engine, and in `group_by` and `over`.

@@ -47,7 +47,7 @@ def delta(flag: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, r: IntoExpr, si
     :param sigma: The Implied Volatility.
     :param q: The annualized continuous dividend yield. Required by, and only used with, the Black-Scholes-Merton model.
     :param model: Must be one of 'black', 'black_scholes' or 'black_scholes_merton'.
-    :param parallel: Whether the expression splits the contracts over the Polars thread pool itself. Use it for whole columns on the in-memory engine. Leave it off with the streaming engine and inside `group_by` and `over`, where it slows the query down.
+    :param parallel: Whether the expression itself splits the contracts of each call over every core. Set it on the in-memory engine for a frame in one or a few chunks, and in `group_by` and `over`. It is not needed for a frame in many chunks or with the streaming engine, where Polars uses every core already.
     :return: A Float64 expression named `delta`: the delta of each contract, null where an input is null.
 
     >>> import polars as pl
@@ -75,7 +75,7 @@ def theta(flag: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, r: IntoExpr, si
     :param sigma: The Implied Volatility.
     :param q: The annualized continuous dividend yield. Required by, and only used with, the Black-Scholes-Merton model.
     :param model: Must be one of 'black', 'black_scholes' or 'black_scholes_merton'.
-    :param parallel: Whether the expression splits the contracts over the Polars thread pool itself. Use it for whole columns on the in-memory engine. Leave it off with the streaming engine and inside `group_by` and `over`, where it slows the query down.
+    :param parallel: Whether the expression itself splits the contracts of each call over every core. Set it on the in-memory engine for a frame in one or a few chunks, and in `group_by` and `over`. It is not needed for a frame in many chunks or with the streaming engine, where Polars uses every core already.
     :return: A Float64 expression named `theta`: the theta of each contract, null where an input is null.
 
     >>> import polars as pl
@@ -104,7 +104,7 @@ def vega(flag: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, r: IntoExpr, sig
     :param sigma: The Implied Volatility.
     :param q: The annualized continuous dividend yield. Required by, and only used with, the Black-Scholes-Merton model.
     :param model: Must be one of 'black', 'black_scholes' or 'black_scholes_merton'.
-    :param parallel: Whether the expression splits the contracts over the Polars thread pool itself. Use it for whole columns on the in-memory engine. Leave it off with the streaming engine and inside `group_by` and `over`, where it slows the query down.
+    :param parallel: Whether the expression itself splits the contracts of each call over every core. Set it on the in-memory engine for a frame in one or a few chunks, and in `group_by` and `over`. It is not needed for a frame in many chunks or with the streaming engine, where Polars uses every core already.
     :return: A Float64 expression named `vega`: the vega of each contract, null where an input is null.
 
     >>> import polars as pl
@@ -130,7 +130,7 @@ def rho(flag: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, r: IntoExpr, sigm
     :param sigma: The Implied Volatility.
     :param q: The annualized continuous dividend yield. Required by, and only used with, the Black-Scholes-Merton model.
     :param model: Must be one of 'black', 'black_scholes' or 'black_scholes_merton'.
-    :param parallel: Whether the expression splits the contracts over the Polars thread pool itself. Use it for whole columns on the in-memory engine. Leave it off with the streaming engine and inside `group_by` and `over`, where it slows the query down.
+    :param parallel: Whether the expression itself splits the contracts of each call over every core. Set it on the in-memory engine for a frame in one or a few chunks, and in `group_by` and `over`. It is not needed for a frame in many chunks or with the streaming engine, where Polars uses every core already.
     :return: A Float64 expression named `rho`: the rho of each contract, null where an input is null.
 
     >>> import polars as pl
@@ -158,7 +158,7 @@ def gamma(flag: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, r: IntoExpr, si
     :param sigma: The Implied Volatility.
     :param q: The annualized continuous dividend yield. Required by, and only used with, the Black-Scholes-Merton model.
     :param model: Must be one of 'black', 'black_scholes' or 'black_scholes_merton'.
-    :param parallel: Whether the expression splits the contracts over the Polars thread pool itself. Use it for whole columns on the in-memory engine. Leave it off with the streaming engine and inside `group_by` and `over`, where it slows the query down.
+    :param parallel: Whether the expression itself splits the contracts of each call over every core. Set it on the in-memory engine for a frame in one or a few chunks, and in `group_by` and `over`. It is not needed for a frame in many chunks or with the streaming engine, where Polars uses every core already.
     :return: A Float64 expression named `gamma`: the gamma of each contract, null where an input is null.
 
     >>> import polars as pl

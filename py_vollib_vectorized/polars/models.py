@@ -34,7 +34,7 @@ def black(flag: IntoExpr, F: IntoExpr, K: IntoExpr, t: IntoExpr, r: IntoExpr, si
     :param t: The annualized time to expiration. Must be positive. For small TTEs, use a small value (1e-3).
     :param r: The Interest Free Rate.
     :param sigma: The Implied Volatility (as a decimal, i.e. 0.10 for 10%).
-    :param parallel: Whether the expression splits the contracts over the Polars thread pool itself. Use it for whole columns on the in-memory engine. Leave it off with the streaming engine and inside `group_by` and `over`, where it slows the query down.
+    :param parallel: Whether the expression itself splits the contracts of each call over every core. Set it on the in-memory engine for a frame in one or a few chunks, and in `group_by` and `over`. It is not needed for a frame in many chunks or with the streaming engine, where Polars uses every core already.
     :return: A Float64 expression named `Price`: the price of each contract, null where an input is null.
 
     >>> import polars as pl
@@ -58,7 +58,7 @@ def black_scholes(flag: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, r: Into
     :param t: The annualized time to expiration. Must be positive. For small TTEs, use a small value (1e-3).
     :param r: The interest free rate.
     :param sigma: The Implied Volatility (as a decimal, i.e. 0.10 for 10%).
-    :param parallel: Whether the expression splits the contracts over the Polars thread pool itself. Use it for whole columns on the in-memory engine. Leave it off with the streaming engine and inside `group_by` and `over`, where it slows the query down.
+    :param parallel: Whether the expression itself splits the contracts of each call over every core. Set it on the in-memory engine for a frame in one or a few chunks, and in `group_by` and `over`. It is not needed for a frame in many chunks or with the streaming engine, where Polars uses every core already.
     :return: A Float64 expression named `Price`: the price of each contract, null where an input is null.
 
     >>> import polars as pl
@@ -83,7 +83,7 @@ def black_scholes_merton(flag: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, 
     :param r: The interest free rate.
     :param sigma: The Implied Volatility (as a decimal, i.e. 0.10 for 10%).
     :param q: The annualized continuous dividend yield.
-    :param parallel: Whether the expression splits the contracts over the Polars thread pool itself. Use it for whole columns on the in-memory engine. Leave it off with the streaming engine and inside `group_by` and `over`, where it slows the query down.
+    :param parallel: Whether the expression itself splits the contracts of each call over every core. Set it on the in-memory engine for a frame in one or a few chunks, and in `group_by` and `over`. It is not needed for a frame in many chunks or with the streaming engine, where Polars uses every core already.
     :return: A Float64 expression named `Price`: the price of each contract, null where an input is null.
 
     >>> import polars as pl

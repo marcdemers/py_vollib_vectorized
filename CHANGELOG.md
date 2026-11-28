@@ -66,6 +66,8 @@ The results that change are listed first.
   A null input gives a null, and a price that has no implied volatility gives NaN without a warning.
   Polars is optional: `pip install "py_vollib_vectorized[polars]"` installs it, and Polars 1.0 or later is supported.
 - **`parallel=True`** splits the contracts of one Polars expression over every core.
+  Set it for frames in one or a few chunks on the in-memory engine, and in `group_by` and `over`.
+  Polars uses every core by itself for frames in many chunks and with the streaming engine, where `parallel=True` is not needed.
   On one thread, the expressions take about half the time of the pandas functions for a million contracts.
   See the [Polars page](https://py-vollib-vectorized.readthedocs.io/en/latest/polars.html) of the documentation for timings.
 - **The patch of `vollib` can be turned off.**

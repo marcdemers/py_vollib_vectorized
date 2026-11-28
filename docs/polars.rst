@@ -210,8 +210,14 @@ It differs from the pandas function in three ways:
 Using every core
 ----------------
 
-The in-memory engine of Polars, which runs the methods of a DataFrame and ``collect()`` by default, evaluates one expression on one thread.
-With ``parallel=True`` an expression splits the contracts over the thread pool of Polars itself, and returns the same results:
+Polars calls an expression of this library for the rows of one chunk or of one batch at a time.
+How many cores a query uses depends on the engine and on the frame:
+
+* The in-memory engine, which runs the methods of a DataFrame and ``collect()`` by default, evaluates the chunks of a frame on separate threads in ``select`` and ``with_columns``, and a frame in one chunk on one thread.
+  ``df.n_chunks()`` returns the number of chunks: a frame built from arrays or lists has one, and so has a frame after ``rechunk()``, while a frame read from a Parquet file or concatenated from other frames often has many.
+* The streaming engine, ``collect(engine="streaming")``, cuts every frame into batches of rows and evaluates them on separate threads.
+
+With ``parallel=True`` an expression splits the contracts of each call over every core itself, and returns the same results:
 
 .. code-block:: python
 
@@ -219,10 +225,44 @@ With ``parallel=True`` an expression splits the contracts over the thread pool o
     >>> fast.equals(df.select(pvp.black_scholes("flag", "S", "K", "t", "r", "sigma")))
     True
 
-Use it for whole columns of many contracts on the in-memory engine. Leave it off in two cases, where it slows a query down:
+Set it on the in-memory engine for a frame in one or a few chunks, and in ``group_by`` and ``over``, where that engine evaluates an expression on whole columns.
+It is not needed where Polars uses every core already, and it did not slow any query of the measurements below down.
+A call for fewer than 2,048 contracts is computed on one thread with or without it.
 
-* With the streaming engine, ``collect(engine="streaming")``. That engine splits an expression over batches of rows by itself, which it cannot do for an expression that takes whole columns to split them.
-* In ``group_by`` and ``over``, where Polars evaluates an expression with ``parallel=True`` once per group.
+The times below are for the implied volatilities of 20 million quotes of US options, in milliseconds, each the best of four runs or more, on a workstation with 64 cores and 128 threads.
+The frame is the one that ``pl.read_parquet`` returned, in 215 chunks, the same frame in four chunks, or in one chunk after ``rechunk()``.
+
+.. list-table::
+    :header-rows: 1
+
+    * - Query
+      - ``parallel=False``
+      - ``parallel=True``
+    * - ``select``, 215 chunks
+      - 397
+      - 390
+    * - ``select``, four chunks
+      - 1559
+      - 327
+    * - ``select``, one chunk
+      - 6131
+      - 326
+    * - ``select`` on the streaming engine, 215 chunks
+      - 340
+      - 340
+    * - ``select`` on the streaming engine, one chunk
+      - 335
+      - 335
+    * - ``select`` of the expression ``over("ticker")``, 2 million quotes in 22 chunks
+      - 840
+      - 265
+    * - ``group_by("ticker").agg``, 2 million quotes in 22 chunks
+      - 861
+      - 331
+
+On the threads of the streaming engine an expression computes its contracts itself, whatever `parallel` is, as the functions of Polars do.
+It knows these threads by their name, which it can only read on Linux.
+On macOS and Windows, ``parallel=True`` hands the batches of a streaming query to a thread pool instead, which took 19% longer when it was measured on Linux: leave it off with the streaming engine on these systems.
 
 The times below are for one million contracts on a workstation with 64 cores, in milliseconds, each the best of five runs.
 The workstation was running other programs: over three measurements, the times of the expressions on one thread differed by 2% to 13%, and the other times by up to 55%.

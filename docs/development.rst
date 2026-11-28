@@ -41,7 +41,20 @@ Each expression has two halves, which share the name of a symbol:
 * In ``src/``, a function marked ``#[polars_expr]``, such as ``pl_delta`` in ``src/greeks.rs``. It receives the inputs of the expression as Polars Series, and its keyword arguments.
 * In ``py_vollib_vectorized/polars/``, a subclass of ``PluginFunction`` that names the symbol and the column that the expression returns, and a documented function that calls it. ``PluginFunction.pl_plugin`` registers the expression with ``polars.plugins.register_plugin_function``.
 
-``src/utils.rs`` is what the expressions share. It checks and casts the inputs, reads the flags, repeats the scalars, leaves out the contracts that have a null input, and splits the contracts over the thread pool of Polars for ``parallel=True``.
+``src/utils.rs`` is what the expressions share. It checks the inputs, repeats the scalars, leaves out the contracts that have a null input, and computes the others in tasks of 1,024 rows.
+For ``parallel=True`` it hands the tasks of a call of 2,048 rows or more to a thread pool.
+The pool belongs to the copy of Polars that is compiled into the plugin, and has the size of the pool of Polars itself, which ``POLARS_MAX_THREADS`` sets.
+
+No input is copied or converted as a whole column, which would be the work of one thread:
+
+* A task reads its rows where they are. It casts the columns that are not ``Float64``, and reads the flags, for its own rows only.
+* The result has the chunks of the input columns, which keeps it lined up with the frame. When the columns have different chunks, it has the chunks that most of them have, and only the other columns are copied.
+* The tasks write into memory that was not filled with zeros first.
+
+Every expression is registered as elementwise, with and without ``parallel``, so Polars calls it for one chunk or one batch of rows at a time, on its own threads.
+On the threads of the streaming engine the tasks run on the calling thread, because Polars does not let its own functions wait for a thread pool there either.
+``Contracts::on_streaming_engine`` knows these threads by their name. Polars starts them, so the standard library of the plugin has no name for them, and the function reads the name that Linux keeps in ``/proc/thread-self/comm``.
+On other systems it recognises no thread, and the tasks go to the pool.
 
 ``src/models.rs``, ``src/implied_volatility.rs``, ``src/greeks.rs`` and ``src/lets_be_rational/`` are ports of the `numba` kernels.
 They keep the order of the floating point operations of the kernels, so that both implementations return the same numbers.

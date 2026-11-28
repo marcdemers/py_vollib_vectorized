@@ -1,7 +1,12 @@
 //! What the expressions share: keyword arguments, input validation, broadcasting, null handling and
 //! the loop over the contracts.
 
+use std::borrow::Cow;
+use std::mem::MaybeUninit;
+use std::ops::Range;
+
 use polars::prelude::*;
+use pyo3_polars::export::polars_arrow::array::{Array, PrimitiveArray, StructArray, Utf8ViewArray};
 use pyo3_polars::export::polars_arrow::bitmap::Bitmap;
 use pyo3_polars::export::polars_arrow::compute::utils::combine_validities_and_many;
 use pyo3_polars::export::polars_core::runtime::RAYON as POOL;
@@ -29,22 +34,6 @@ pub struct ModelKwargs {
 /// 0 for the models that do not take one.
 pub type Row = [f64; Contracts::WIDTH];
 
-/// One input of an expression: a column, or a scalar that is repeated for every contract.
-enum Values<'a> {
-    Broadcast(f64),
-    Column(&'a [f64]),
-}
-
-impl Values<'_> {
-    #[inline]
-    fn at(&self, index: usize) -> f64 {
-        match self {
-            Values::Broadcast(value) => *value,
-            Values::Column(values) => values[index],
-        }
-    }
-}
-
 /// Call and put flags as the signs +1 and -1 that the kernels take.
 struct Flag;
 
@@ -58,6 +47,7 @@ impl Flag {
         )
     }
 
+    /// The sign of a flag that is spelled out.
     fn sign(text: &str) -> PolarsResult<f64> {
         match text {
             "c" => return Ok(1.0),
@@ -77,66 +67,232 @@ impl Flag {
         }
     }
 
-    /// The signs of categorical flags, from the spelling of each category that the column holds.
-    fn category_signs(flags: &Series) -> PolarsResult<Float64Chunked> {
-        let present = flags.unique()?;
-        let signs: Float64Chunked = present
-            .cast(&DataType::String)?
-            .str()?
-            .try_apply_nonnull_values_generic(Self::sign)?;
-        let codes = present.to_physical_repr().cast(&DataType::UInt32)?;
-        let mut sign_of_code: Vec<(u32, f64)> = codes
-            .u32()?
-            .iter()
-            .zip(signs.iter())
-            .filter_map(|(code, sign)| Some((code?, sign?)))
-            .collect();
-        sign_of_code.sort_unstable_by_key(|(code, _)| *code);
-        let codes = flags.to_physical_repr().cast(&DataType::UInt32)?;
-        codes.u32()?.try_apply_nonnull_values_generic(|code| {
-            sign_of_code
-                .binary_search_by_key(&code, |(present, _)| *present)
-                .map(|position| sign_of_code[position].1)
-                .map_err(|_| polars_err!(ComputeError: "the flags `{}` hold a category that is not one of their unique values", flags.name()))
-        })
-    }
-
-    fn signs(flags: &Series) -> PolarsResult<Float64Chunked> {
-        match flags.dtype() {
-            DataType::String => flags.str()?.try_apply_nonnull_values_generic(Self::sign),
-            DataType::Categorical(_, _) | DataType::Enum(_, _) => Self::category_signs(flags),
-            dtype if Contracts::is_numeric(dtype) => {
-                let signs = flags.cast(&DataType::Float64)?.f64()?.clone();
-                let unsupported = signs.iter().flatten().find(|sign| *sign != 1.0 && *sign != -1.0);
-                match unsupported {
-                    Some(sign) => Err(Self::unsupported(sign.to_string())),
-                    None => Ok(signs),
-                }
-            },
-            dtype => polars_bail!(
-                ComputeError:
-                "the flags `{}` must be strings, categoricals, enums or the numbers 1 and -1, got {}",
-                flags.name(),
-                dtype
-            ),
+    /// The sign of a flag that is a number, which must be 1 or -1.
+    fn checked(sign: f64) -> PolarsResult<f64> {
+        if sign == 1.0 || sign == -1.0 {
+            Ok(sign)
+        } else {
+            Err(Self::unsupported(sign.to_string()))
         }
     }
 }
 
-/// The inputs of one call of an expression, as Float64 columns that are either scalars or of the
-/// length of the output.
+/// An input that is a column, cut into the chunks of the output. The tasks read them as Float64
+/// values, the rows of one task at a time, so that no input is converted as a whole.
+enum Chunks {
+    /// Float64 values, which are read where they are.
+    Floats(Vec<PrimitiveArray<f64>>),
+    /// Numbers of another type.
+    Numbers(Vec<Series>),
+    /// Flags as numbers, which must be 1 and -1.
+    Signs(Vec<Series>),
+    /// Flags as strings.
+    Strings(Vec<Utf8ViewArray>),
+    /// Flags as the codes of their categories, with the names of the categories.
+    Categories(Vec<Series>, Arc<CategoricalMapping>),
+}
+
+impl Chunks {
+    fn is_numeric(dtype: &DataType) -> bool {
+        dtype.is_primitive_numeric() || dtype.is_decimal()
+    }
+
+    /// `input` as one series of one chunk for each of the chunks of the output, whose lengths are
+    /// `chunk_lengths`. An input that has other chunks is copied into one chunk and cut again.
+    fn pieces(input: &Series, chunk_lengths: &[usize]) -> Vec<Series> {
+        if input.chunk_lengths().eq(chunk_lengths.iter().copied()) {
+            return (0..input.n_chunks()).map(|chunk| input.select_chunk(chunk)).collect();
+        }
+        let whole = input.rechunk();
+        let mut offset = 0;
+        chunk_lengths
+            .iter()
+            .map(|&length| {
+                let piece = whole.slice(offset, length);
+                offset += length as i64;
+                piece
+            })
+            .collect()
+    }
+
+    /// The numbers of `input`, which is not a column of flags.
+    fn of_numbers(input: &Series, chunk_lengths: &[usize]) -> PolarsResult<Self> {
+        polars_ensure!(
+            Self::is_numeric(input.dtype()),
+            ComputeError: "the input `{}` must be numeric, got {}", input.name(), input.dtype()
+        );
+        let pieces = Self::pieces(input, chunk_lengths);
+        Ok(match input.dtype() {
+            DataType::Float64 => Self::Floats(
+                pieces
+                    .iter()
+                    .map(|piece| Ok(piece.f64()?.downcast_as_array().clone()))
+                    .collect::<PolarsResult<_>>()?,
+            ),
+            _ => Self::Numbers(pieces),
+        })
+    }
+
+    fn of_flags(input: &Series, chunk_lengths: &[usize]) -> PolarsResult<Self> {
+        let pieces = || Self::pieces(input, chunk_lengths);
+        Ok(match input.dtype() {
+            DataType::String => Self::Strings(
+                pieces()
+                    .iter()
+                    .map(|piece| Ok(piece.str()?.downcast_as_array().clone()))
+                    .collect::<PolarsResult<_>>()?,
+            ),
+            DataType::Categorical(_, mapping) | DataType::Enum(_, mapping) => {
+                Self::Categories(Self::pieces(&input.to_physical_repr(), chunk_lengths), mapping.clone())
+            },
+            dtype if Self::is_numeric(dtype) => Self::Signs(pieces()),
+            dtype => polars_bail!(
+                ComputeError:
+                "the flags `{}` must be strings, categoricals, enums or the numbers 1 and -1, got {}",
+                input.name(),
+                dtype
+            ),
+        })
+    }
+
+    /// The rows of the chunk `chunk` that are not null, or `None` when that is every row.
+    fn validity(&self, chunk: usize) -> Option<&Bitmap> {
+        match self {
+            Self::Floats(chunks) => chunks[chunk].validity(),
+            Self::Strings(chunks) => chunks[chunk].validity(),
+            Self::Numbers(chunks) | Self::Signs(chunks) | Self::Categories(chunks, _) => {
+                chunks[chunk].chunks().first()?.validity()
+            },
+        }
+    }
+
+    fn floats(series: &Series) -> PolarsResult<Vec<f64>> {
+        let floats = series.f64()?;
+        let mut values = Vec::with_capacity(floats.len());
+        for chunk in floats.downcast_iter() {
+            values.extend_from_slice(chunk.values());
+        }
+        Ok(values)
+    }
+
+    /// The rows `rows` of the chunk `chunk` as Float64 values. The value of a null is unspecified,
+    /// and a flag that is not null and has no sign is an error.
+    fn values(&self, chunk: usize, rows: Range<usize>) -> PolarsResult<Cow<'_, [f64]>> {
+        let cast = |chunks: &[Series], dtype| chunks[chunk].slice(rows.start as i64, rows.len()).cast(dtype);
+        Ok(match self {
+            Self::Floats(chunks) => Cow::Borrowed(&chunks[chunk].values()[rows]),
+            Self::Numbers(chunks) => Cow::Owned(Self::floats(&cast(chunks, &DataType::Float64)?)?),
+            Self::Signs(chunks) => {
+                let signs = cast(chunks, &DataType::Float64)?;
+                for sign in signs.f64()?.iter().flatten() {
+                    Flag::checked(sign)?;
+                }
+                Cow::Owned(Self::floats(&signs)?)
+            },
+            Self::Strings(chunks) => {
+                let flags = &chunks[chunk];
+                Cow::Owned(
+                    rows.map(|row| flags.get(row).map_or(Ok(0.0), Flag::sign))
+                        .collect::<PolarsResult<_>>()?,
+                )
+            },
+            Self::Categories(chunks, mapping) => {
+                let codes = cast(chunks, &DataType::UInt32)?;
+                let sign = |code: Option<u32>| match code.map(|code| mapping.cat_to_str(code)) {
+                    None => Ok(0.0),
+                    Some(Some(category)) => Flag::sign(category),
+                    Some(None) => Err(polars_err!(ComputeError: "the flags hold a category that has no name")),
+                };
+                Cow::Owned(codes.u32()?.iter().map(sign).collect::<PolarsResult<_>>()?)
+            },
+        })
+    }
+
+    /// The value of the first row, or `None` when it is null.
+    fn first(&self) -> PolarsResult<Option<f64>> {
+        let value = self.values(0, 0..1)?[0];
+        Ok(self.validity(0).is_none_or(|mask| mask.get_bit(0)).then_some(value))
+    }
+}
+
+/// One input of an expression.
+enum Input {
+    /// One value for every contract, or none when the input is null: a null scalar, or a column of
+    /// the Null type.
+    Scalar(Option<f64>),
+    Column(Chunks),
+}
+
+impl Input {
+    /// The input `input` of an expression whose output has chunks of the lengths `chunk_lengths`.
+    fn new(input: &Series, is_flag: bool, chunk_lengths: &[usize]) -> PolarsResult<Self> {
+        if input.dtype().is_null() {
+            return Ok(Self::Scalar(None));
+        }
+        let is_scalar = input.len() == 1;
+        let chunk_lengths = if is_scalar { &[1] } else { chunk_lengths };
+        let chunks = if is_flag {
+            Chunks::of_flags(input, chunk_lengths)?
+        } else {
+            Chunks::of_numbers(input, chunk_lengths)?
+        };
+        Ok(if is_scalar {
+            Self::Scalar(chunks.first()?)
+        } else {
+            Self::Column(chunks)
+        })
+    }
+}
+
+/// The values of one input for the rows of one task.
+enum Values<'a> {
+    Broadcast(f64),
+    Column(&'a [f64]),
+}
+
+impl Values<'_> {
+    #[inline]
+    fn at(&self, offset: usize) -> f64 {
+        match self {
+            Values::Broadcast(value) => *value,
+            Values::Column(values) => values[offset],
+        }
+    }
+}
+
+/// A run of rows of one chunk, from the row `first` on, with the place of their results: one slice
+/// per value of the kernel. `validity` holds the rows of the chunk for which every input has a
+/// value, or `None` when that is every row.
+struct Task<'a, const N: usize> {
+    chunk: usize,
+    first: usize,
+    validity: Option<&'a Bitmap>,
+    outputs: [&'a mut [MaybeUninit<f64>]; N],
+}
+
+/// The results for one chunk: one column per value of the kernel, and the rows that are not null,
+/// or `None` when that is every row.
+struct Output<const N: usize> {
+    columns: [Vec<f64>; N],
+    validity: Option<Bitmap>,
+}
+
+/// The inputs of one call of an expression.
 pub struct Contracts {
     name: PlSmallStr,
-    columns: Vec<Float64Chunked>,
-    length: usize,
+    inputs: Vec<Input>,
+    /// The lengths of the chunks of the output: those that most of the inputs that are columns have,
+    /// so that the output lines up with them and only the other inputs are copied.
+    chunk_lengths: Vec<usize>,
     parallel: bool,
 }
 
 impl Contracts {
     pub const WIDTH: usize = 7;
     const ROWS_PER_TASK: usize = 1024;
+    const STREAMING_THREADS: &'static str = "async-executor";
 
-    /// Validates and converts the inputs of an expression. The flags are at `flag_position`.
+    /// Validates the inputs of an expression. The flags are at `flag_position`.
     /// With `parallel`, the contracts are split over the thread pool of Polars.
     pub fn new(inputs: &[Series], model: PricingModel, flag_position: usize, parallel: bool) -> PolarsResult<Self> {
         polars_ensure!(
@@ -154,104 +310,161 @@ impl Contracts {
                 length = input.len();
             }
         }
-        let columns = inputs
+        let chunk_lengths = Self::common_chunk_lengths(inputs).unwrap_or_else(|| vec![length]);
+        let name = inputs[0].name().clone();
+        let inputs = inputs
             .iter()
             .enumerate()
-            .map(|(position, input)| {
-                let column = if position == flag_position {
-                    Flag::signs(input)?
-                } else {
-                    Self::floats(input)?
-                };
-                Ok(column.rechunk().into_owned())
-            })
+            .map(|(position, input)| Input::new(input, position == flag_position, &chunk_lengths))
             .collect::<PolarsResult<Vec<_>>>()?;
         Ok(Self {
-            name: inputs[0].name().clone(),
-            columns,
-            length,
+            name,
+            inputs,
+            chunk_lengths,
             parallel,
         })
     }
 
-    fn is_numeric(dtype: &DataType) -> bool {
-        dtype.is_primitive_numeric() || dtype.is_decimal() || dtype.is_null()
-    }
-
-    fn floats(input: &Series) -> PolarsResult<Float64Chunked> {
-        polars_ensure!(
-            Self::is_numeric(input.dtype()),
-            ComputeError: "the input `{}` must be numeric, got {}", input.name(), input.dtype()
-        );
-        Ok(input.cast(&DataType::Float64)?.f64()?.clone())
-    }
-
-    /// The rows for which every input has a value, or `None` when that is every row.
-    fn validity(&self) -> Option<Bitmap> {
-        let has_null_scalar = self
-            .columns
+    /// The lengths of the chunks that most of the inputs that are columns have, and those of the
+    /// first of them when several are as common. `None` without a column that has a chunk.
+    fn common_chunk_lengths(inputs: &[Series]) -> Option<Vec<usize>> {
+        let layouts: Vec<Vec<usize>> = inputs
             .iter()
-            .any(|column| column.len() == 1 && column.null_count() == 1);
-        if has_null_scalar {
-            return Some(Bitmap::new_zeroed(self.length));
-        }
-        let masks: Vec<Option<&Bitmap>> = self
-            .columns
-            .iter()
-            .filter(|column| column.len() != 1)
-            .map(|column| column.downcast_iter().next().and_then(|chunk| chunk.validity()))
+            .filter(|input| input.len() != 1)
+            .map(|input| input.chunk_lengths().collect())
             .collect();
+        let count = |layout: &Vec<usize>| layouts.iter().filter(|other| *other == layout).count();
+        let common = layouts.iter().rev().max_by_key(|layout| count(layout))?;
+        (!common.is_empty()).then(|| common.clone())
+    }
+
+    /// The rows of the chunk `chunk` for which every input has a value, or `None` when that is
+    /// every row.
+    fn validity(&self, chunk: usize) -> Option<Bitmap> {
+        let mut masks = Vec::with_capacity(self.inputs.len());
+        for input in &self.inputs {
+            match input {
+                Input::Scalar(None) => return Some(Bitmap::new_zeroed(self.chunk_lengths[chunk])),
+                Input::Scalar(Some(_)) => {},
+                Input::Column(chunks) => masks.push(chunks.validity(chunk)),
+            }
+        }
         combine_validities_and_many(&masks)
     }
 
-    fn values(&self, position: usize) -> Values<'_> {
-        let values = self
-            .columns
-            .get(position)
-            .and_then(|column| column.downcast_iter().next())
-            .map(|chunk| chunk.values().as_slice());
-        match values {
-            None => Values::Broadcast(0.0),
-            Some([value]) => Values::Broadcast(*value),
-            Some(values) => Values::Column(values),
-        }
+    /// Whether the call has the rows of two tasks or more, so that the thread pool saves the time of
+    /// one task at least. Handing work over to the pool has a cost, which a call that is a little
+    /// longer than one task does not earn back.
+    fn pays_for_the_pool(&self) -> bool {
+        self.chunk_lengths.iter().sum::<usize>() >= 2 * Self::ROWS_PER_TASK
     }
 
-    /// Applies `kernel` to every contract that has a value for every input, and returns one column
-    /// per value of `kernel`.
-    fn columns<const N: usize>(&self, kernel: impl Fn(&Row) -> [f64; N] + Sync) -> ([Vec<f64>; N], Option<Bitmap>) {
-        let validity = self.validity();
-        let values: [Values; Self::WIDTH] = std::array::from_fn(|position| self.values(position));
-        let fill = |(first, mut outputs): (usize, [&mut [f64]; N])| {
-            for offset in 0..outputs[0].len() {
-                let index = first + offset;
-                if validity.as_ref().is_some_and(|mask| !mask.get_bit(index)) {
-                    continue;
-                }
-                let results = kernel(&std::array::from_fn(|position| values[position].at(index)));
-                for (output, result) in outputs.iter_mut().zip(results) {
-                    output[offset] = result;
-                }
-            }
-        };
-        let mut columns: [Vec<f64>; N] = std::array::from_fn(|_| vec![0.0; self.length]);
-        if self.parallel && self.length > Self::ROWS_PER_TASK {
-            let mut chunks = columns.each_mut().map(|column| column.chunks_mut(Self::ROWS_PER_TASK));
-            let tasks: Vec<(usize, [&mut [f64]; N])> = (0..self.length)
-                .step_by(Self::ROWS_PER_TASK)
-                .map(|first| (first, chunks.each_mut().map(|chunk| chunk.next().unwrap_or_default())))
-                .collect();
-            POOL.install(|| tasks.into_par_iter().for_each(fill));
-        } else {
-            fill((0, columns.each_mut().map(|column| column.as_mut_slice())));
+    /// Whether this thread belongs to the streaming engine of Polars. The engine calls an
+    /// expression on all its threads at once, each with one batch of rows, and its own functions
+    /// do not hand work to the thread pool from these threads: they compute on them.
+    ///
+    /// The threads of the engine are known by their name. Polars starts them, so the standard
+    /// library of this plugin has no name for them: the name is the one that Linux keeps. On
+    /// other systems no thread is recognised, and the tasks go to the thread pool.
+    fn on_streaming_engine() -> bool {
+        thread_local! {
+            static ON_STREAMING_ENGINE: bool = std::fs::read_to_string("/proc/thread-self/comm")
+                .is_ok_and(|name| name.starts_with(Contracts::STREAMING_THREADS));
         }
-        (columns, validity)
+        ON_STREAMING_ENGINE.with(|on_streaming_engine| *on_streaming_engine)
+    }
+
+    /// Writes the values of `kernel` for the rows of `task`, and 0 for the rows that are null.
+    fn fill<const N: usize>(&self, task: Task<'_, N>, kernel: &(impl Fn(&Row) -> [f64; N] + Sync)) -> PolarsResult<()> {
+        let Task {
+            chunk,
+            first,
+            validity,
+            mut outputs,
+        } = task;
+        let rows = first..first + outputs[0].len();
+        let mut columns: [Option<Cow<[f64]>>; Self::WIDTH] = Default::default();
+        for (column, input) in columns.iter_mut().zip(&self.inputs) {
+            if let Input::Column(chunks) = input {
+                *column = Some(chunks.values(chunk, rows.clone())?);
+            }
+        }
+        let values: [Values; Self::WIDTH] =
+            std::array::from_fn(|position| match (&columns[position], self.inputs.get(position)) {
+                (Some(column), _) => Values::Column(column),
+                (None, Some(Input::Scalar(Some(value)))) => Values::Broadcast(*value),
+                _ => Values::Broadcast(0.0),
+            });
+        for (offset, row) in rows.enumerate() {
+            let results = match validity {
+                Some(mask) if !mask.get_bit(row) => [0.0; N],
+                _ => kernel(&std::array::from_fn(|position| values[position].at(offset))),
+            };
+            for (output, result) in outputs.iter_mut().zip(results) {
+                output[offset].write(result);
+            }
+        }
+        Ok(())
+    }
+
+    /// Applies `kernel` to every contract that has a value for every input, and returns the results
+    /// for each chunk of the output. With several errors, the error is the one of the first row
+    /// that has one.
+    fn outputs<const N: usize>(&self, kernel: impl Fn(&Row) -> [f64; N] + Sync) -> PolarsResult<Vec<Output<N>>> {
+        let mut outputs: Vec<Output<N>> = self
+            .chunk_lengths
+            .iter()
+            .enumerate()
+            .map(|(chunk, &length)| Output {
+                columns: std::array::from_fn(|_| Vec::with_capacity(length)),
+                validity: self.validity(chunk),
+            })
+            .collect();
+        let mut tasks = Vec::new();
+        for (chunk, (output, &length)) in outputs.iter_mut().zip(&self.chunk_lengths).enumerate() {
+            let mut blocks = output
+                .columns
+                .each_mut()
+                .map(|column| column.spare_capacity_mut()[..length].chunks_mut(Self::ROWS_PER_TASK));
+            for first in (0..length).step_by(Self::ROWS_PER_TASK) {
+                tasks.push(Task {
+                    chunk,
+                    first,
+                    validity: output.validity.as_ref(),
+                    outputs: blocks.each_mut().map(|block| block.next().unwrap_or_default()),
+                });
+            }
+        }
+        let fill = |task: Task<'_, N>| self.fill(task, &kernel).err();
+        let error = if self.parallel && self.pays_for_the_pool() && !Self::on_streaming_engine() {
+            POOL.install(|| tasks.into_par_iter().find_map_first(fill))
+        } else {
+            tasks.into_iter().find_map(fill)
+        };
+        if let Some(error) = error {
+            return Err(error);
+        }
+        for (output, &length) in outputs.iter_mut().zip(&self.chunk_lengths) {
+            for column in &mut output.columns {
+                // SAFETY: the tasks cover the first `length` values of each column of each chunk, and a
+                // task that returns no error, as all of them did, has written every value it covers.
+                unsafe { column.set_len(length) };
+            }
+        }
+        Ok(outputs)
     }
 
     /// A Float64 column with one value of `kernel` per contract, null where an input is null.
-    pub fn float_series(&self, kernel: impl Fn(&Row) -> f64 + Sync) -> Series {
-        let ([values], validity) = self.columns(|row| [kernel(row)]);
-        Float64Chunked::from_vec_validity(self.name.clone(), values, validity).into_series()
+    pub fn float_series(&self, kernel: impl Fn(&Row) -> f64 + Sync) -> PolarsResult<Series> {
+        let outputs = self.outputs(|row| [kernel(row)])?;
+        let arrays = outputs.into_iter().map(|output| {
+            let Output {
+                columns: [values],
+                validity,
+            } = output;
+            PrimitiveArray::from_vec(values).with_validity(validity)
+        });
+        Ok(Float64Chunked::from_chunk_iter(self.name.clone(), arrays).into_series())
     }
 
     /// A Struct column with one Float64 field per value of `kernel`, null where an input is null.
@@ -260,15 +473,20 @@ impl Contracts {
         fields: [&str; N],
         kernel: impl Fn(&Row) -> [f64; N] + Sync,
     ) -> PolarsResult<Series> {
-        let (columns, validity) = self.columns(kernel);
-        let columns: Vec<Series> = fields
-            .iter()
-            .zip(columns)
-            .map(|(field, values)| {
-                Float64Chunked::from_vec_validity((*field).into(), values, validity.clone()).into_series()
-            })
-            .collect();
-        let structs = StructChunked::from_series(self.name.clone(), self.length, columns.iter())?;
-        Ok(structs.with_outer_validity(validity).into_series())
+        let dtype = ArrowDataType::Struct(
+            fields
+                .iter()
+                .map(|field| ArrowField::new((*field).into(), ArrowDataType::Float64, true))
+                .collect(),
+        );
+        let arrays = self.outputs(kernel)?.into_iter().map(|Output { columns, validity }| {
+            let length = columns[0].len();
+            let values = columns
+                .into_iter()
+                .map(|values| PrimitiveArray::from_vec(values).with_validity(validity.clone()).boxed())
+                .collect();
+            StructArray::new(dtype.clone(), length, values, validity)
+        });
+        Ok(StructChunked::from_chunk_iter(self.name.clone(), arrays).into_series())
     }
 }

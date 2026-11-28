@@ -196,7 +196,7 @@ impl Contract {
     ) -> PolarsResult<Series> {
         let model = kwargs.model;
         let contracts = Contracts::new(inputs, model, 0, kwargs.parallel && !context.parallel())?;
-        Ok(contracts.float_series(|row| greek(&Self::new(model, row))))
+        contracts.float_series(|row| greek(&Self::new(model, row)))
     }
 }
 

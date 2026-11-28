@@ -2,6 +2,8 @@ import polars as pl
 
 import py_vollib_vectorized.polars as pvp
 
+from tests.reference import ContractGrid
+
 
 class Engines:
     """Runs one expression on a DataFrame, eagerly or as a lazy query on one of the engines of Polars."""
@@ -82,3 +84,28 @@ class PolarsCalls:
     @staticmethod
     def values(frame, expression, engine="eager"):
         return Engines.select(frame, expression, engine).to_series().to_numpy()
+
+
+class Chain:
+    """Random contracts as a Polars frame, with the price of each in the pricing model as the `price` column."""
+
+    @staticmethod
+    def priced(model, count=6, seed=5):
+        frame = PolarsCalls.frame(ContractGrid.random(count=count, seed=seed))
+        return frame.with_columns(PolarsCalls.price(model).alias("price"))
+
+    @staticmethod
+    def with_value(frame, name, row, value):
+        """`frame` with `value` in the column `name` of one row."""
+        replacement = pl.lit(value, dtype=frame.schema[name])
+        kept = pl.int_range(pl.len()) != row
+        return frame.with_columns(pl.when(kept).then(pl.col(name)).otherwise(replacement).alias(name))
+
+    @staticmethod
+    def with_scattered_nulls(frame, names):
+        """`frame` with nulls in different rows of each of the columns `names`."""
+        row = pl.int_range(pl.len())
+        return frame.with_columns(
+            pl.when(row % (7 + 2 * position) != position).then(pl.col(name)).alias(name)
+            for position, name in enumerate(names)
+        )

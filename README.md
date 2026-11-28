@@ -168,7 +168,7 @@ lazy = df.lazy().with_columns(pvp.black_scholes("flag", "S", "K", "t", "r", "sig
 lazy.select(pvp.implied_volatility("mid", "S", "K", "t", "r", "flag")).collect(engine="streaming")
 # IV: [0.2, 0.2]
 
-# On the default engine, parallel=True splits the contracts of one expression over every core.
+# parallel=True splits the contracts of one expression over every core: set it for frames in one or a few chunks.
 df.select(pvp.implied_volatility(2.0, "S", "K", "t", "r", "flag", parallel=True))
 
 # price_dataframe adds the prices or the implied volatilities, and the greeks, to a DataFrame or a LazyFrame.

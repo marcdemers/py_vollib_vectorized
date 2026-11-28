@@ -1,0 +1,180 @@
+"""
+The expressions on frames and columns of several chunks. Polars hands an expression the rows of one chunk
+at a time or whole columns, and the expression computes them in tasks of 1,024 rows.
+"""
+import numpy as np
+import pytest
+
+pl = pytest.importorskip("polars")
+
+from polars.testing import assert_frame_equal
+
+import py_vollib_vectorized.polars as pvp
+
+from tests.polars_calls import Chain, Engines, PolarsCalls
+from tests.reference import UpstreamReference
+
+
+class Pieces:
+    """
+    Frames in chunks that are shorter than one task, as long as one, and as long as several, with lengths
+    that are not all multiples of the length of a task.
+    """
+
+    lengths = (1_500, 37, 1_024, 2_442)
+    rows = sum(lengths)
+
+    @staticmethod
+    def chunk_lengths(series):
+        return [len(chunk) for chunk in series.get_chunks()]
+
+    @classmethod
+    def of(cls, frame):
+        """`frame`, which has `rows` rows, in chunks of the lengths `lengths`."""
+        offsets = np.cumsum((0, *cls.lengths[:-1])).tolist()
+        pieces = pl.concat([frame.slice(offset, length) for offset, length in zip(offsets, cls.lengths)], rechunk=False)
+        assert all(cls.chunk_lengths(column) == list(cls.lengths) for column in pieces)
+        return pieces
+
+    @classmethod
+    def contracts(cls, model, function):
+        """Priced contracts in one chunk, with nulls in different rows of each input of the expression `function`."""
+        return Chain.with_scattered_nulls(Chain.priced(model, cls.rows), PolarsCalls.input_names(model, function))
+
+
+@pytest.mark.parametrize("model", UpstreamReference.model_names)
+@pytest.mark.parametrize("function", PolarsCalls.function_names)
+class TestFramesOfSeveralChunks:
+    ways = [(engine, parallel) for engine in Engines.names for parallel in (False, True)]
+
+    @pytest.mark.parametrize("engine, parallel", ways)
+    def test_the_values_are_those_of_one_chunk(self, model, function, engine, parallel):
+        frame = Pieces.contracts(model, function)
+        expected = frame.select(PolarsCalls.expression(model, function))
+        actual = Engines.select(Pieces.of(frame), PolarsCalls.expression(model, function, parallel=parallel), engine)
+        assert 0 < expected.to_series().null_count() < Pieces.rows
+        assert_frame_equal(actual, expected, check_exact=True)
+
+
+@pytest.mark.parametrize("function", PolarsCalls.function_names)
+@pytest.mark.parametrize("parallel", [False, True])
+class TestWholeColumnsOfSeveralChunks:
+    """
+    Polars hands an expression whole columns when it cannot evaluate it for one chunk at a time. Here every
+    argument is a Series, which is the case. The result has the chunks of the columns, so that it lines up
+    with them, and the chunks that most of them have when they differ.
+    """
+
+    model = "black_scholes_merton"
+
+    @classmethod
+    def select(cls, function, columns, parallel):
+        return pl.select(PolarsCalls.expression(cls.model, function, columns, parallel=parallel))
+
+    def test_the_result_has_the_chunks_of_columns_that_have_the_same_chunks(self, function, parallel):
+        frame = Pieces.contracts(self.model, function)
+        pieces = Pieces.of(frame)
+        columns = [pieces[name] for name in PolarsCalls.input_names(self.model, function)]
+        actual = self.select(function, columns, parallel)
+        assert Pieces.chunk_lengths(actual.to_series()) == list(Pieces.lengths)
+        assert_frame_equal(actual, frame.select(PolarsCalls.expression(self.model, function)), check_exact=True)
+
+    def test_scalars_do_not_change_the_chunks_of_the_result(self, function, parallel):
+        frame = Pieces.contracts(self.model, function)
+        pieces = Pieces.of(frame)
+        names = PolarsCalls.input_names(self.model, function)
+        actual = self.select(function, [0.03 if name == "r" else pieces[name] for name in names], parallel)
+        expected = frame.with_columns(r=pl.lit(0.03)).select(PolarsCalls.expression(self.model, function))
+        assert Pieces.chunk_lengths(actual.to_series()) == list(Pieces.lengths)
+        assert_frame_equal(actual, expected, check_exact=True)
+        missing = self.select(function, [pl.lit(None) if name == "r" else pieces[name] for name in names], parallel)
+        assert Pieces.chunk_lengths(missing.to_series()) == list(Pieces.lengths)
+        assert missing.to_series().null_count() == Pieces.rows
+
+    def test_the_result_has_the_chunks_that_most_of_the_columns_have(self, function, parallel):
+        frame = Pieces.contracts(self.model, function)
+        pieces = Pieces.of(frame)
+        halves = pl.concat([frame.slice(0, 2_000), frame.slice(2_000)], rechunk=False)
+        names = PolarsCalls.input_names(self.model, function)
+        expected = frame.select(PolarsCalls.expression(self.model, function))
+        others = {"K": frame["K"], "flag": halves["flag"]}
+        actual = self.select(function, [others.get(name, pieces[name]) for name in names], parallel)
+        assert Pieces.chunk_lengths(actual.to_series()) == list(Pieces.lengths)
+        assert_frame_equal(actual, expected, check_exact=True)
+        others = {"K": pieces["K"], "flag": halves["flag"]}
+        actual = self.select(function, [others.get(name, frame[name]) for name in names], parallel)
+        assert actual.to_series().n_chunks() == 1
+        assert_frame_equal(actual, expected, check_exact=True)
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+class TestTypesInLongColumns:
+    """Columns that are not Float64 are converted for the rows of one task at a time."""
+
+    model = "black_scholes_merton"
+    numbers = ("S", "K", "t", "r", "sigma", "q", "price")
+
+    @classmethod
+    def results(cls, function, frame, parallel):
+        """The results for `frame` in one call, for its chunks one at a time, and for its chunks in one call."""
+        pieces = Pieces.of(frame)
+        columns = [pieces[name] for name in PolarsCalls.input_names(cls.model, function)]
+        return [
+            frame.select(PolarsCalls.expression(cls.model, function, parallel=parallel)),
+            pieces.select(PolarsCalls.expression(cls.model, function, parallel=parallel)),
+            pl.select(PolarsCalls.expression(cls.model, function, columns, parallel=parallel)),
+        ]
+
+    @pytest.mark.parametrize("function", PolarsCalls.function_names)
+    @pytest.mark.parametrize("dtype", [pl.Float32, pl.Decimal(precision=24, scale=9)], ids=str)
+    def test_numbers_of_another_type_give_the_results_of_their_cast_to_float64(self, parallel, function, dtype):
+        frame = Pieces.contracts(self.model, function).with_columns(pl.col(self.numbers).cast(dtype))
+        expected = frame.with_columns(pl.col(self.numbers).cast(pl.Float64)).select(
+            PolarsCalls.expression(self.model, function)
+        )
+        values = expected.unnest("greeks") if function == "all_greeks" else expected
+        assert all(0 < column.is_finite().sum() < Pieces.rows for column in values)
+        for actual in self.results(function, frame, parallel):
+            assert_frame_equal(actual, expected, check_exact=True)
+
+    @pytest.mark.parametrize(
+        "dtype", [pl.Int8, pl.Float64, pl.Categorical, pl.Enum(["p", "x", "c"])], ids=["int8", "float64", "categorical", "enum"]
+    )
+    def test_flags_of_another_type_give_the_results_of_strings(self, parallel, dtype):
+        frame = Pieces.contracts(self.model, "price")
+        expected = frame.select(PolarsCalls.price(self.model))
+        flags = pl.col("flag") if dtype in (pl.Categorical, pl.Enum) else pl.col("flag").replace_strict({"c": 1, "p": -1})
+        for actual in self.results("price", frame.with_columns(flags.cast(dtype)), parallel):
+            assert_frame_equal(actual, expected, check_exact=True)
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+class TestSeveralErrors:
+    """
+    With `parallel=True` the tasks of one call run in any order. The error of the call is the error of its
+    first row that has one, whichever task fails first.
+    """
+
+    rows = (4_000, 100, 2_500)
+    repeats = 5
+
+    @classmethod
+    def raises_for_the_first_row(cls, frame, flags, named, parallel):
+        for row, flag in zip(cls.rows, flags):
+            frame = Chain.with_value(frame, "flag", row, flag)
+        for _ in range(cls.repeats):
+            with pytest.raises(pl.exceptions.ComputeError, match=named):
+                frame.select(pvp.black_scholes(*PolarsCalls.columns, parallel=parallel))
+
+    def test_flags_as_strings(self, parallel):
+        frame = Chain.priced("black_scholes", Pieces.rows)
+        self.raises_for_the_first_row(frame, ("y", "x", "z"), 'unsupported flag "x"', parallel)
+
+    def test_flags_as_categories(self, parallel):
+        frame = Chain.priced("black_scholes", Pieces.rows).with_columns(pl.col("flag").cast(pl.Enum(["c", "p", "x", "y", "z"])))
+        self.raises_for_the_first_row(frame, ("y", "x", "z"), 'unsupported flag "x"', parallel)
+
+    def test_flags_as_numbers(self, parallel):
+        signs = pl.col("flag").replace_strict({"c": 1.0, "p": -1.0})
+        frame = Chain.priced("black_scholes", Pieces.rows).with_columns(signs)
+        self.raises_for_the_first_row(frame, (3.0, 2.5, 0.0), "unsupported flag 2.5", parallel)

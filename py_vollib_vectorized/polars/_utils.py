@@ -32,15 +32,15 @@ class PluginFunction:
     def pl_plugin(cls, args, *, parallel, **kwargs):
         """
         Returns the expression for the arguments `args` of the Rust function, named `output_name`.
-        The expression is elementwise unless it splits the rows over the Polars thread pool itself.
+        The expression is elementwise, with or without `parallel`: Polars may call it for the rows of
+        one chunk or one batch at a time, on several threads, and `parallel` splits the rows of each call.
         """
-        parallel = bool(parallel)
         return register_plugin_function(
             plugin_path=cls.library,
             function_name=cls.symbol,
             args=[cls.to_expr(arg) for arg in args],
-            kwargs={**kwargs, "parallel": parallel},
-            is_elementwise=not parallel,
+            kwargs={**kwargs, "parallel": bool(parallel)},
+            is_elementwise=True,
         ).alias(cls.output_name)
 
 

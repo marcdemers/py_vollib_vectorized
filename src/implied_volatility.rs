@@ -36,5 +36,5 @@ fn implied_volatility(model: PricingModel, row: &Row) -> f64 {
 fn pl_implied_volatility(inputs: &[Series], context: CallerContext, kwargs: ModelKwargs) -> PolarsResult<Series> {
     let model = kwargs.model;
     let contracts = Contracts::new(inputs, model, 5, kwargs.parallel && !context.parallel())?;
-    Ok(contracts.float_series(|row| implied_volatility(model, row)))
+    contracts.float_series(|row| implied_volatility(model, row))
 }

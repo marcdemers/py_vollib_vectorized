@@ -36,7 +36,7 @@ def all_greeks(flag: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, r: IntoExp
     :param sigma: The Implied Volatility.
     :param q: The annualized continuous dividend yield. Required by, and only used with, the Black-Scholes-Merton model.
     :param model: Must be one of 'black', 'black_scholes' or 'black_scholes_merton'.
-    :param parallel: Whether the expression splits the contracts over the Polars thread pool itself. Use it for whole columns on the in-memory engine. Leave it off with the streaming engine and inside `group_by` and `over`, where it slows the query down.
+    :param parallel: Whether the expression itself splits the contracts of each call over every core. Set it on the in-memory engine for a frame in one or a few chunks, and in `group_by` and `over`. It is not needed for a frame in many chunks or with the streaming engine, where Polars uses every core already.
     :return: A Struct expression named `greeks` with the Float64 fields `delta`, `gamma`, `theta`, `rho` and `vega`, null where an input is null. `unnest` turns the fields into columns.
 
     >>> import polars as pl
@@ -74,7 +74,7 @@ def price_dataframe(df: pl.DataFrame | pl.LazyFrame, *, flag_col: IntoExpr | Non
     :param price_col: Column containing the price of the option (if unspecified, will be calculated).
     :param dividend_col: Column containing the annualized continuous dividend yield (only for Black-Scholes-Merton).
     :param model: Must be one of 'black', 'black_scholes' or 'black_scholes_merton'.
-    :param parallel: Whether the expressions split the contracts over the Polars thread pool themselves. Use it for a DataFrame, and for a LazyFrame that the in-memory engine collects. Leave it off with the streaming engine, where it slows the query down.
+    :param parallel: Whether the expressions themselves split the contracts of each call over every core. Set it on the in-memory engine for a frame in one or a few chunks. It is not needed for a frame in many chunks or with the streaming engine, where Polars uses every core already.
     :return: The frame, of the type of `df`, with the column `Price` or `IV` (or neither) and the columns `delta`, `gamma`, `theta`, `rho` and `vega` added. A LazyFrame stays lazy.
 
     >>> import polars as pl

@@ -36,11 +36,11 @@ impl PricingModel {
 
     fn prices(self, inputs: &[Series], context: CallerContext, kwargs: ParallelKwargs) -> PolarsResult<Series> {
         let contracts = Contracts::new(inputs, self, 0, kwargs.parallel && !context.parallel())?;
-        Ok(contracts.float_series(|&[flag, s, k, t, r, sigma, q]| match self {
+        contracts.float_series(|&[flag, s, k, t, r, sigma, q]| match self {
             Self::Black => discounted_black(flag, s, k, t, r, sigma),
             Self::BlackScholes => black_scholes(flag, s, k, t, r, sigma),
             Self::BlackScholesMerton => black_scholes_merton(flag, s, k, t, r, sigma, q),
-        }))
+        })
     }
 }
 

@@ -55,6 +55,13 @@ def _unchecked_normalised_implied_volatility_from_a_transformed_rational_guess_w
     Denoting  newton:=-(g/g'), halley:=(g''/g'), and hh3:=(g'''/g'), this reads
         s_n+1  =  s_n  +  newton · [ 1 + halley·newton/2 ] / [ 1 + newton·( halley + hh3·newton/6 ) ]
     NOTE that this function returns 0 when beta<intrinsic without any safety checks.
+
+    The rational cubic of the upper segment is fitted whenever the second derivative of the upper map is above
+    -SQRT_DBL_MAX. The C++ original also wants it below SQRT_DBL_MAX, a bound that `py_lets_be_rational` wrote
+    as a comparison that is always true. The bound stays left out: it would change the results for |x| of 487
+    and more, by up to 0.12% on a grid of prices, and bring them no closer on the whole to the volatilities behind
+    the prices.
+
     :param beta:
     :type beta: float
     :param x:
@@ -182,7 +189,7 @@ def _unchecked_normalised_implied_volatility_from_a_transformed_rational_guess_w
         else:
             f_upper_map_h, d_f_upper_map_h_d_beta, d2_f_upper_map_h_d_beta2 = lets_be_rational._compute_f_upper_map_and_first_two_derivatives(
                 x, s_h)
-            if d2_f_upper_map_h_d_beta2 > -SQRT_DBL_MAX < SQRT_DBL_MAX:
+            if d2_f_upper_map_h_d_beta2 > -SQRT_DBL_MAX:
                 r_hh = lets_be_rational.convex_rational_cubic_control_parameter_to_fit_second_derivative_at_left_side(
                     b_h, b_max, f_upper_map_h, 0., d_f_upper_map_h_d_beta, -0.5, d2_f_upper_map_h_d_beta2, True)
                 f = lets_be_rational.rational_cubic_interpolation(beta, b_h, b_max, f_upper_map_h,
@@ -215,10 +222,10 @@ def _unchecked_normalised_implied_volatility_from_a_transformed_rational_guess_w
                         # If looping inefficently, or the forecast step takes us outside the bracket, or onto its edges, switch to binary nesting.
                         # NOTE that this can only really happen for very extreme values of |x|, such as |x| = |ln(F/K)| > 500.
                         s = 0.5 * (s_left + s_right)
-                    if (s_right - s_left <= DBL_EPSILON * s):
-                        break
-                    direction_reversal_count = 0
-                    ds = 0
+                        if s_right - s_left <= DBL_EPSILON * s:
+                            break
+                        direction_reversal_count = 0
+                        ds = 0
                     ds_previous = ds
                     b = lets_be_rational.normalised_black_call(x, s)
                     bp = lets_be_rational.normalised_vega(x, s)

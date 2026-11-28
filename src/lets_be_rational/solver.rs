@@ -116,14 +116,9 @@ pub fn implied_volatility_from_a_transformed_rational_guess(
 ///
 /// NOTE that this function returns 0 when beta<intrinsic without any safety checks.
 ///
-/// Two details of the Python source are kept as they are, so that both implementations return the
-/// same numbers:
-///
-/// * it guards the rational cubic of the upper segment with
-///   `d2_f_upper_map_h_d_beta2 > -SQRT_DBL_MAX < SQRT_DBL_MAX`, a chained comparison whose second half
-///   is always true;
-/// * in the loop of the upper segment, the test that leaves the loop and the two resets below it run
-///   on every iteration, not only after a switch to binary nesting as in the other two loops.
+/// As in the Python source, the rational cubic of the upper segment is fitted whenever the second
+/// derivative of the upper map is above `-SQRT_DBL_MAX`. The C++ original also wants it below
+/// `SQRT_DBL_MAX`: that bound would change the results for |x| of 487 and more, and stays left out.
 fn unchecked_normalised_implied_volatility_from_a_transformed_rational_guess_with_limited_iterations(
     beta: f64,
     x: f64,
@@ -335,13 +330,16 @@ fn unchecked_normalised_implied_volatility_from_a_transformed_rational_guess_wit
                         direction_reversal_count += 1;
                     }
                     if iterations > 0 && (3 == direction_reversal_count || !(s > s_left && s < s_right)) {
+                        // If looping inefficently, or the forecast step takes us outside the bracket, or
+                        // onto its edges, switch to binary nesting.
+                        // NOTE that this can only really happen for very extreme values of |x|, such as |x| = |ln(F/K)| > 500.
                         s = 0.5 * (s_left + s_right);
+                        if s_right - s_left <= DBL_EPSILON * s {
+                            break;
+                        }
+                        direction_reversal_count = 0;
+                        ds = 0.0;
                     }
-                    if s_right - s_left <= DBL_EPSILON * s {
-                        break;
-                    }
-                    direction_reversal_count = 0;
-                    ds = 0.0;
                     ds_previous = ds;
                     let b = normalised_black_call(x, s);
                     let bp = normalised_vega(x, s);

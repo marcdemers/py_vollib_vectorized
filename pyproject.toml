@@ -1,0 +1,68 @@
+[build-system]
+requires = ["maturin>=1.9.4,<2"]
+build-backend = "maturin"
+
+[project]
+name = "py_vollib_vectorized"
+description = "A fast, vectorized approach to calculating Implied Volatility and Greeks using the Black, Black-Scholes and Black-Scholes-Merton pricing."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "py_vollib_vectorized/_lets_be_rational/LICENSE"]
+authors = [{ name = "Marc Demers", email = "demers.marc@gmail.com" }]
+keywords = ["options", "implied volatility", "greeks", "black-scholes", "pandas", "polars", "polars-extension"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Intended Audience :: Science/Research",
+    "Topic :: Office/Business :: Financial",
+    "Topic :: Office/Business :: Financial :: Investment",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Software Development :: Libraries",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+]
+dependencies = ["vollib>=1.0.11", "numba>=0.61", "numpy", "pandas"]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+polars = ["polars>=1.0"]
+test = ["pytest", "polars>=1.0"]
+
+[project.urls]
+Homepage = "https://github.com/marcdemers/py_vollib_vectorized"
+Documentation = "https://py-vollib-vectorized.readthedocs.io/en/latest"
+Changelog = "https://github.com/marcdemers/py_vollib_vectorized/blob/main/CHANGELOG.md"
+Issues = "https://github.com/marcdemers/py_vollib_vectorized/issues"
+
+[tool.maturin]
+module-name = "py_vollib_vectorized._internal"
+exclude = [
+    "**/__pycache__/**",
+    ".github/**",
+    ".readthedocs.yaml",
+    "benchmark/**",
+    "docs/**",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.lint]
+select = ["F", "E9", "W6"]
+
+[tool.ruff.lint.per-file-ignores]
+"py_vollib_vectorized/_lets_be_rational/lets_be_rational.py" = ["F403", "F405"]
+"py_vollib_vectorized/_model_calls.py" = ["F403", "F405"]
+"py_vollib_vectorized/util/greeks_helpers.py" = ["F403", "F405"]

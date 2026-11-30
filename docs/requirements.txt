@@ -1,6 +1,7 @@
-py_vollib
-numba>=0.47.0
-py_lets_be_rational
+sphinx>=7
+sphinx_rtd_theme>=3
+vollib>=1.0.11
+numba>=0.61
 numpy
 pandas
-scipy
+polars>=1.0

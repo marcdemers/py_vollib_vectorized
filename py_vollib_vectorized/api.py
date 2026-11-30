@@ -4,16 +4,10 @@ import json
 import numpy as np
 import pandas as pd
 
+from ._numerical_greeks import NumericalGreek, Delta, Gamma, Theta, Rho, Vega
 from .models import vectorized_black, vectorized_black_scholes, vectorized_black_scholes_merton
-from .implied_volatility import vectorized_implied_volatility_black, vectorized_implied_volatility
-
-from ._numerical_greeks import numerical_delta_black, numerical_theta_black, \
-    numerical_vega_black, numerical_rho_black, numerical_gamma_black
-from ._numerical_greeks import numerical_delta_black_scholes, numerical_theta_black_scholes, \
-    numerical_vega_black_scholes, numerical_rho_black_scholes, numerical_gamma_black_scholes
-from ._numerical_greeks import numerical_delta_black_scholes_merton, numerical_theta_black_scholes_merton, \
-    numerical_vega_black_scholes_merton, numerical_rho_black_scholes_merton, numerical_gamma_black_scholes_merton
-from .util.data_format import _preprocess_flags, maybe_format_data_and_broadcast, _validate_data, _validate_df_col
+from .implied_volatility import vectorized_implied_volatility
+from .util.data_format import PandasResult, _preprocess_flags, maybe_format_data_and_broadcast, _validate_df_col
 
 
 def price_dataframe(df, *, flag_col=None, underlying_price_col=None, strike_col=None, annualized_tte_col=None,
@@ -29,7 +23,7 @@ def price_dataframe(df, *, flag_col=None, underlying_price_col=None, strike_col=
 
     :param df: Input DataFrame.
     :type df: pd.DataFrame
-    :param flag_col: Column containing the flags ('c' for call, 'p' for puts)
+    :param flag_col: Column containing the flags ('c' or 'call' for calls, 'p' or 'put' for puts, in any letter case, or 1 and -1)
     :type flag_col: str
     :param underlying_price_col: Column containing the price of the underlying.
     :type underlying_price_col: str
@@ -43,7 +37,7 @@ def price_dataframe(df, *, flag_col=None, underlying_price_col=None, strike_col=
     :type sigma_col: str
     :param price_col: Column containing the price of the option (if unspecified, will be calculated).
     :type price_col: str
-    :param dividend_col: Column containing the implied volatility (only for Black-Scholes-Merton).
+    :param dividend_col: Column containing the annualized continuous dividend yield (only for Black-Scholes-Merton).
     :type dividend_col: str
     :param model: Must be one of 'black', 'black_scholes' or 'black_scholes_merton'.
     :type model: str
@@ -53,6 +47,7 @@ def price_dataframe(df, *, flag_col=None, underlying_price_col=None, strike_col=
     :type dtype: dtype
     :return: None if inplace is True or a :obj:`pd.DataFrame` object containing the desired calculations if inplace is False.
     :rtype: :obj:`pd.DataFrame`
+
     >>> df = pd.DataFrame()
     >>> df['Flag'] = ['c', 'p']
     >>> df['S'] = 95
@@ -82,103 +77,47 @@ def price_dataframe(df, *, flag_col=None, underlying_price_col=None, strike_col=
 
     flag = _preprocess_flags(flag, dtype=dtype)
     S, K, t, r, flag = maybe_format_data_and_broadcast(S, K, t, r, flag, dtype=dtype)
-    _validate_data(flag, S, K, t, r)
 
-    _px_calc, _iv_calc, _greek_calc = False, False, False
+    if price_col is None and sigma_col is None:
+        raise ValueError("You must specify either `sigma_col`, `price_col`, or both!")
     if price_col is not None and sigma_col is not None:
         warnings.warn(
             "Both `price_col` and `sigma_col` were specified. If these two calculations were not calculated using the same "
             "library, this may lead to inconsistencies.",
             stacklevel=2)
-        _validate_df_col(price_col, df)
-        _validate_df_col(sigma_col, df)
-        price, sigma = df[price_col], df[sigma_col]
-        _greek_calc = True
-        S, K, t, r, flag, price, sigma = maybe_format_data_and_broadcast(S, K, t, r, flag, price, sigma, dtype=dtype)
-        _validate_data(flag, S, K, t, r, price, sigma)
-    elif price_col is not None:
-        _validate_df_col(price_col, df)
-        price = df[price_col]
-        _iv_calc, _greek_calc = True, True
-        S, K, t, r, flag, price = maybe_format_data_and_broadcast(S, K, t, r, flag, price, dtype=dtype)
-        _validate_data(flag, S, K, t, r, price)
-    elif sigma_col is not None:
-        _validate_df_col(sigma_col, df)
-        sigma = df[sigma_col]
-        _px_calc, _greek_calc = True, True
-        S, K, t, r, flag, sigma = maybe_format_data_and_broadcast(S, K, t, r, flag, sigma, dtype=dtype)
-        _validate_data(flag, S, K, t, r, sigma)
-    else:
-        raise ValueError("You must specify either `sigma_col`, `price_col`, or both!")
 
-    q = None
+    price, sigma, q = None, None, None
+    if price_col is not None:
+        _validate_df_col(price_col, df)
+        price = maybe_format_data_and_broadcast(df[price_col], dtype=dtype)[0]
+    if sigma_col is not None:
+        _validate_df_col(sigma_col, df)
+        sigma = maybe_format_data_and_broadcast(df[sigma_col], dtype=dtype)[0]
     if model == "black_scholes_merton":
-        if dividend_col is not None:
-            _validate_df_col(dividend_col, df)
-            q = df[dividend_col]
-            S, K, t, r, q = maybe_format_data_and_broadcast(S, K, t, r, q,
-                                                            dtype=dtype)  # recheck to make sure q matches
-            _validate_data(S, K, t, r, q)
-        else:
+        if dividend_col is None:
             raise ValueError("You must specify a `dividend_col` value with `black_scholes_merton` model.")
+        _validate_df_col(dividend_col, df)
+        q = maybe_format_data_and_broadcast(df[dividend_col], dtype=dtype)[0]
 
-    output_df = pd.DataFrame(index=df.index)
-
-    if _px_calc:
+    results = {}
+    if price is None:
         if model == "black":
-            price = vectorized_black(flag, S, K, t, r, sigma)
+            results["Price"] = vectorized_black(flag, S, K, t, r, sigma, return_as="numpy")
         elif model == "black_scholes":
-            price = vectorized_black_scholes(flag, S, K, t, r, sigma)
+            results["Price"] = vectorized_black_scholes(flag, S, K, t, r, sigma, return_as="numpy")
         elif model == "black_scholes_merton":
-            price = vectorized_black_scholes_merton(flag, S, K, t, r, sigma, q)
+            results["Price"] = vectorized_black_scholes_merton(flag, S, K, t, r, sigma, q, return_as="numpy")
         else:
             raise ValueError("Model must be one of: `black`, `black_scholes`, `black_scholes_merton`")
-
-        if inplace:
-            df["Price"] = price
-        else:
-            output_df["Price"] = price
-
-    if _iv_calc:
-        if model == "black":
-            sigma = vectorized_implied_volatility_black(
-                price=price,
-                F=S,
-                K=K,
-                t=t,
-                r=r,
-                flag=flag,
-            )
-        elif model in ["black_scholes", "black_scholes_merton"]:
-            sigma = vectorized_implied_volatility(
-                price=price,
-                S=S,
-                K=K,
-                t=t,
-                r=r,
-                flag=flag,
-                q=q,
-                model=model
-            )
-        else:
-            raise ValueError("Model must be one of: `black`, `black_scholes`, `black_scholes_merton`")
-
-        if inplace:
-            df["IV"] = sigma
-        else:
-            output_df["IV"] = sigma
-
-    if _greek_calc:
-        greeks = get_all_greeks(flag, S, K, t, r, sigma, q, model=model, return_as="dataframe")
-
-        for col in greeks:
-            if inplace:
-                df[col] = greeks[col]
-            else:
-                output_df[col] = greeks[col]
+    elif sigma is None:
+        sigma = vectorized_implied_volatility(price, S, K, t, r, flag, q=q, model=model, return_as="numpy")
+        results["IV"] = sigma
+    results.update(get_all_greeks(flag, S, K, t, r, sigma, q, model=model, return_as="dict"))
 
     if not inplace:
-        return output_df
+        return pd.DataFrame(results, index=df.index)
+    for column, values in results.items():
+        df[column] = values
 
 
 def get_all_greeks(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", return_as="dataframe", dtype=np.float64):
@@ -186,7 +125,7 @@ def get_all_greeks(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", r
     Utility function that returns all contract greeks, as specified by the pricing model `model`.
     Broadcasting is applied on the inputs.
 
-    :param flag: For each contract, this should be specified as `c` for a call option and `p` for a put option.
+    :param flag: For each contract, this should be specified as `c` or `call` for a call option and `p` or `put` for a put option (in any letter case), or as 1 and -1.
     :param S: The price of the underlying asset.
     :param K: The strike price.
     :param t: The annualized time to expiration. Must be positive. For small TTEs, use a small value (1e-3).
@@ -194,9 +133,10 @@ def get_all_greeks(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", r
     :param sigma: The Implied Volatility.
     :param q: The annualized continuous dividend yield.
     :param model: Must be one of 'black', 'black_scholes' or 'black_scholes_merton'.
-    :param return_as: To return as a :obj:`pd.DataFrame` object, use "dataframe". To return as a `json` object, use "json". Any other value will return a python dictionary.
+    :param return_as: To return as a :obj:`pd.DataFrame` object, use "dataframe". To return as a `json` object, use "json". Any other value will return a python dictionary. The DataFrame has the index of the pandas inputs, which must share one index.
     :param dtype: Data type.
     :return: :obj:`pd.DataFrame`, :obj:`json` string, or :obj:`dict` object containing the greeks for each contract.
+
     >>> flag = ['c', 'p']
     >>> S = 95
     >>> K = [100, 90]
@@ -210,47 +150,11 @@ def get_all_greeks(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", r
      'rho': array([ 0.0830349 , -0.02715114]),
      'vega': array([0.16892575, 0.0928379 ])}
     """
-    flag = _preprocess_flags(flag, dtype=dtype)
-    S, K, t, r, sigma, flag = maybe_format_data_and_broadcast(S, K, t, r, sigma, flag, dtype=dtype)
-    _validate_data(flag, S, K, t, r, sigma)
-
-    if model == "black":
-        b = r - r
-        greeks = {
-            "delta": numerical_delta_black_scholes(flag, S, K, t, r, sigma, b),
-            "gamma": numerical_gamma_black_scholes(flag, S, K, t, r, sigma, b),
-            "theta": numerical_theta_black_scholes(flag, S, K, t, r, sigma, b),
-            "rho": numerical_rho_black_scholes(flag, S, K, t, r, sigma, b),
-            "vega": numerical_vega_black_scholes(flag, S, K, t, r, sigma, b)
-        }
-    elif model == "black_scholes":
-        b = r
-        greeks = {
-            "delta": numerical_delta_black_scholes(flag, S, K, t, r, sigma, b),
-            "gamma": numerical_gamma_black_scholes(flag, S, K, t, r, sigma, b),
-            "theta": numerical_theta_black_scholes(flag, S, K, t, r, sigma, b),
-            "rho": numerical_rho_black_scholes(flag, S, K, t, r, sigma, b),
-            "vega": numerical_vega_black_scholes(flag, S, K, t, r, sigma, b)
-        }
-    elif model == "black_scholes_merton":
-        if q is None:
-            raise ValueError("Must pass a `q` to black scholes merton model (annualized continuous dividend yield).")
-        S, K, t, r, sigma, q = maybe_format_data_and_broadcast(S, K, t, r, sigma, q,
-                                                               dtype=dtype)  # recheck to make sure q matches
-        _validate_data(r, q)
-        b = r - q
-        greeks = {
-            "delta": numerical_delta_black_scholes_merton(flag, S, K, t, r, sigma, b),
-            "gamma": numerical_gamma_black_scholes_merton(flag, S, K, t, r, sigma, b),
-            "theta": numerical_theta_black_scholes_merton(flag, S, K, t, r, sigma, b),
-            "rho": numerical_rho_black_scholes_merton(flag, S, K, t, r, sigma, b),
-            "vega": numerical_vega_black_scholes_merton(flag, S, K, t, r, sigma, b)
-        }
-    else:
-        raise ValueError("Model must be one of: `black`, `black_scholes`, `black_scholes_merton`")
+    arguments = NumericalGreek.kernel_arguments(flag, S, K, t, r, sigma, q, model, dtype)
+    greeks = {greek.name: greek.kernel(*arguments) for greek in (Delta, Gamma, Theta, Rho, Vega)}
 
     if return_as == "dataframe":
-        return pd.DataFrame.from_dict(greeks)
+        return PandasResult.frame(greeks, (flag, S, K, t, r, sigma, q))
     elif return_as == "json":
         return json.dumps({k: v.tolist() for k, v in greeks.items()})
     return greeks

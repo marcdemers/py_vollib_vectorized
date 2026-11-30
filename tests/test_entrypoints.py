@@ -1,8 +1,12 @@
+from pathlib import Path
 from unittest import TestCase
 import json
 import pandas as pd, numpy as np
 from numpy.testing import assert_array_almost_equal
 
+from tests.reference import UpstreamReference
+
+from py_vollib_vectorized import greeks as vectorized_greeks
 from py_vollib_vectorized.implied_volatility import vectorized_implied_volatility
 
 from py_vollib_vectorized.models import vectorized_black_scholes, vectorized_black_scholes_merton
@@ -11,7 +15,7 @@ from py_vollib_vectorized.api import get_all_greeks, price_dataframe
 
 class Test(TestCase):
     def setUp(self) -> None:
-        with open("test_data_py_vollib.json", "rb") as f:
+        with open(Path(__file__).parent / "test_data_py_vollib.json", "rb") as f:
             d = json.load(f)
             self.test_df = pd.DataFrame(d["data"], index=d["index"], columns=d["columns"])
             self.test_df_calls = self.test_df.copy()
@@ -151,6 +155,16 @@ class Test(TestCase):
         self.assertIsNone(assert_array_almost_equal(greeks_dataframe["gamma"], self.test_df_puts["PG"]))
         self.assertIsNone(assert_array_almost_equal(greeks_dataframe["vega"], self.test_df_puts["PV"] * .01, decimal=3))
 
+    def test_api_get_all_greeks_as_json(self):
+        contract = dict(flag=["c", "p"], S=95, K=[100, 90], t=.2, r=.2, sigma=.2)
+
+        greeks_json = json.loads(get_all_greeks(**contract, return_as="json"))
+        greeks_dict = get_all_greeks(**contract, return_as="dict")
+
+        self.assertEqual(list(greeks_json), ["delta", "gamma", "theta", "rho", "vega"])
+        for greek, values in greeks_dict.items():
+            self.assertEqual(greeks_json[greek], values.tolist())
+
     def test_api_price_dataframe(self):
         for model in ["black", "black_scholes", "black_scholes_merton"]:
             for what_to_test in ["sigma", "price", "sigma_price"]:
@@ -177,124 +191,42 @@ class Test(TestCase):
                 self.assertTrue("rho" in resulting_df.columns)
 
     def test_validity_greeks(self):
-        from py_vollib_vectorized.greeks import delta as my_delta, theta as my_theta, gamma as my_gamma, \
-            rho as my_rho, \
-            vega as my_vega
-
-        from py_vollib.black_scholes.greeks.numerical import delta as original_delta, gamma as original_gamma, \
-            rho as original_rho, theta as original_theta, vega as original_vega
-
-        data = pd.read_csv("fake_data.csv")
-        ivs = vectorized_implied_volatility(
-            price=data["MidPx"].values,  # current option price
-            S=data["Px"].values,  # underlying asset price
-            K=data["Strike"].values,  # strike
-            t=data["Annualized Time To Expiration"].values,  # nroamlized days to expiration
-            r=data["Interest Free Rate"].values,  # interest free rate
-            flag=data["Flag"].values,  # call or put
+        data = pd.read_csv(Path(__file__).parent / "fake_data.csv")
+        contracts = pd.DataFrame({
+            "flag": data["Flag"],  # call or put
+            "S": data["Px"],  # underlying asset price
+            "K": data["Strike"],  # strike
+            "t": data["Annualized Time To Expiration"],  # normalized days to expiration
+            "r": data["Interest Free Rate"],  # interest free rate
+        })
+        contracts["sigma"] = vectorized_implied_volatility(
+            price=data["MidPx"],  # current option price
+            S=contracts["S"],
+            K=contracts["K"],
+            t=contracts["t"],
+            r=contracts["r"],
+            flag=contracts["flag"],
+            return_as="numpy",
         )
 
-        data["IV"] = ivs
+        self.assertFalse(contracts["sigma"].isna().any())
+        self.assertIsNone(assert_array_almost_equal(
+            contracts["sigma"],
+            UpstreamReference.implied_volatilities("black_scholes", contracts, data["MidPx"]),
+            decimal=12))
 
-        my_deltas = my_delta(
-            flag=data["Flag"],
-            S=data["Px"],
-            K=data["Strike"],
-            t=data["Annualized Time To Expiration"],
-            r=data["Interest Free Rate"],
-            sigma=data["IV"],
-        )
-        my_thetas = my_theta(
-            flag=data["Flag"],
-            S=data["Px"],
-            K=data["Strike"],
-            t=data["Annualized Time To Expiration"],
-            r=data["Interest Free Rate"],
-            sigma=data["IV"],
-        )
-        my_rhos = my_rho(
-            flag=data["Flag"],
-            S=data["Px"],
-            K=data["Strike"],
-            t=data["Annualized Time To Expiration"],
-            r=data["Interest Free Rate"],
-            sigma=data["IV"],
-        )
-        my_vegas = my_vega(
-            flag=data["Flag"],
-            S=data["Px"],
-            K=data["Strike"],
-            t=data["Annualized Time To Expiration"],
-            r=data["Interest Free Rate"],
-            sigma=data["IV"],
-        )
-        my_gammas = my_gamma(
-            flag=data["Flag"],
-            S=data["Px"],
-            K=data["Strike"],
-            t=data["Annualized Time To Expiration"],
-            r=data["Interest Free Rate"],
-            sigma=data["IV"],
-        )
-        orig_ds, orig_ts, orig_rs, orig_vs, orig_gs = [], [], [], [], []
-        for i in range(len(data)):
-            orig_d = original_delta(
-                flag=data["Flag"].iloc[i],
-                S=data["Px"].iloc[i],
-                K=data["Strike"].iloc[i],
-                t=data["Annualized Time To Expiration"].iloc[i],
-                r=data["Interest Free Rate"].iloc[i],
-                sigma=data["IV"].iloc[i],
+        for greek in UpstreamReference.greek_names:
+            my_greeks = getattr(vectorized_greeks, greek)(
+                flag=contracts["flag"],
+                S=contracts["S"],
+                K=contracts["K"],
+                t=contracts["t"],
+                r=contracts["r"],
+                sigma=contracts["sigma"],
+                return_as="numpy",
             )
-            orig_t = original_theta(
-                flag=data["Flag"].iloc[i],
-                S=data["Px"].iloc[i],
-                K=data["Strike"].iloc[i],
-                t=data["Annualized Time To Expiration"].iloc[i],
-                r=data["Interest Free Rate"].iloc[i],
-                sigma=data["IV"].iloc[i],
-            )
-            orig_r = original_rho(
-                flag=data["Flag"].iloc[i],
-                S=data["Px"].iloc[i],
-                K=data["Strike"].iloc[i],
-                t=data["Annualized Time To Expiration"].iloc[i],
-                r=data["Interest Free Rate"].iloc[i],
-                sigma=data["IV"].iloc[i],
-            )
-            orig_v = original_vega(
-                flag=data["Flag"].iloc[i],
-                S=data["Px"].iloc[i],
-                K=data["Strike"].iloc[i],
-                t=data["Annualized Time To Expiration"].iloc[i],
-                r=data["Interest Free Rate"].iloc[i],
-                sigma=data["IV"].iloc[i],
-            )
-            orig_g = original_gamma(
-                flag=data["Flag"].iloc[i],
-                S=data["Px"].iloc[i],
-                K=data["Strike"].iloc[i],
-                t=data["Annualized Time To Expiration"].iloc[i],
-                r=data["Interest Free Rate"].iloc[i],
-                sigma=data["IV"].iloc[i],
-            )
-            orig_ds.append(orig_d.iloc[0])
-            orig_ts.append(orig_t.iloc[0])
-            orig_rs.append(orig_r.iloc[0])
-            orig_vs.append(orig_v.iloc[0])
-            orig_gs.append(orig_g.iloc[0])
-
-        orig_ds = np.array(orig_ds)
-        orig_ts = np.array(orig_ts)
-        orig_rs = np.array(orig_rs)
-        orig_vs = np.array(orig_vs)
-        orig_gs = np.array(orig_gs)
-
-        self.assertIsNone(assert_array_almost_equal(my_deltas, orig_ds))
-        self.assertIsNone(assert_array_almost_equal(my_gammas, orig_gs))
-        self.assertIsNone(assert_array_almost_equal(my_rhos, orig_rs))
-        self.assertIsNone(assert_array_almost_equal(my_vegas, orig_vs))
-        self.assertIsNone(assert_array_almost_equal(my_thetas, orig_ts))
+            self.assertIsNone(assert_array_almost_equal(
+                my_greeks, UpstreamReference.greeks("black_scholes", greek, contracts), decimal=9))
 
     def test_implied_volatility_broadcasting(self):
         for i in range(6):
@@ -321,3 +253,8 @@ class Test(TestCase):
                 flag=np.repeat(["c"], 2) if i == 5 else "c",  # call or put
                 return_as="numpy"
             )
+
+            self.assertEqual(list(greeks_dataframe), ["delta", "gamma", "theta", "rho", "vega"])
+            for greek in greeks_dataframe.values():
+                self.assertEqual(greek.shape, (2,))
+                self.assertTrue(greek[0] == greek[1])

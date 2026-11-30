@@ -1,6 +1,6 @@
 import numpy as np
-from py_lets_be_rational.constants import *
-from py_lets_be_rational.normaldistribution import norm_cdf
+from py_vollib_vectorized._lets_be_rational.constants import *
+from py_vollib_vectorized._lets_be_rational.normaldistribution import norm_cdf
 
 from py_vollib_vectorized.util.jit_helper import maybe_jit
 

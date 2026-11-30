@@ -1,253 +1,166 @@
+"""
+Numerical greeks by finite differences of the model price, as in vollib's ``greeks.numerical`` modules.
+
+Every kernel takes the pricing model, then one array per contract field. ``bs`` is the cost of carry:
+0 for Black, ``r`` for Black-Scholes and ``r - q`` for Black-Scholes-Merton.
+"""
 import numpy as np
 
+from py_vollib_vectorized.util.data_format import PandasResult, _preprocess_flags, maybe_format_data_and_broadcast
 from py_vollib_vectorized.util.jit_helper import maybe_jit
-from ._model_calls import black, black_scholes, black_scholes_merton
-
-dS = .01
-
-#### BLACK
-
-@maybe_jit()
-def numerical_delta_black(flags, Fs, Ks, ts, rs, sigmas):
-    deltas = []
-    for flag, F, K, t, r, sigma in zip(flags, Fs, Ks, ts, rs, sigmas):
-        if t == 0.0:
-            if F == K:
-                if flag > 0:  # call option
-                    delta = 0.5
-                if flag < 0:  # put option
-                    delta = -0.5
-            elif F > K:
-                if flag > 0:  # call option
-                    delta = 1.0
-                if flag < 0:  # put option
-                    delta = 0.0
-            else:
-                if flag > 0:  # call option
-                    delta = 0.0
-                if flag < 0:  # put option
-                    delta = -1.0
-        else:
-            delta = (black(F+dS, K, sigma, t, flag) - black(F - dS, K, sigma, t, flag)) / (
-                    2 * dS)
-        deltas.append(delta)
-    return deltas
+from ._model_calls import PricingModel, discounted_black, black_scholes, black_scholes_merton
 
 
 @maybe_jit()
-def numerical_theta_black(flags, Fs, Ks, ts, rs, sigmas):
-    thetas = []
-    for flag, F, K, t, r, sigma in zip(flags, Fs, Ks, ts, rs, sigmas):
-        if t <= 1. / 365.:
-            theta = black(F, K, sigma, 0.00001, flag) - black(F, K, sigma, t, flag)
-        else:
-            theta = black(F, K, sigma, t - 1./365., flag) - black(F, K, sigma, t, flag)
-        thetas.append(theta)
-    return thetas
+def _model_price(model, flag, S, K, t, r, sigma, b):
+    if model == PricingModel.BLACK:
+        return discounted_black(flag, S, K, t, r, sigma)
+    if model == PricingModel.BLACK_SCHOLES:
+        return black_scholes(flag, S, K, t, r, sigma)
+    return black_scholes_merton(flag, S, K, t, r, sigma, r - b)
 
 
 @maybe_jit()
-def numerical_vega_black(flags, Fs, Ks, ts, rs, sigmas):
-    vegas = []
-
-    for flag, F, K, t, r, sigma in zip(flags, Fs, Ks, ts, rs, sigmas):
-        vega = (black(F, K, sigma + 0.01, t, flag) - black(F, K, sigma - 0.01, t, flag)) / 2.
-        vegas.append(vega)
-    return vegas
-
-
-@maybe_jit()
-def numerical_rho_black(flags, Fs, Ks, ts, rs, sigmas):
-    rhos = []
-
-    for flag, F, K, t, r, sigma in zip(flags, Fs, Ks, ts, rs, sigmas):
-        black(F, K, sigma. t, flag)
-        rho = (black(flag, F, K, t, r + 0.01, sigma) - black(flag, F, K, t, r - 0.01, sigma)) / 2.
-        rhos.append(rho)
-
-    return rhos
+def _spot_bump(S):
+    """
+    The move in the underlying price used for delta and gamma: 0.01, or 1% of the underlying price
+    when that is smaller, which is the case for underlying prices below 1. A move of 0.01 would be
+    a large share of such a price, or would make it zero or negative.
+    """
+    return min(0.01, 0.01 * S)
 
 
 @maybe_jit()
-def numerical_gamma_black(flags, Fs, Ks, ts, rs, sigmas):
-    gammas = []
-
-    for flag, F, K, t, r, sigma in zip(flags, Fs, Ks, ts, rs, sigmas):
-        if t == 0:
-            gamma = np.inf if F == K else 0.0
-        else:
-            gamma = (black(flag, F + dS, K, t, r, sigma) - 2. * black(flag, F, K, t, r, sigma) + \
-                     black(flag, F - dS, K, t, r, sigma)) / dS ** 2.
-
-        gammas.append(gamma)
-    return gammas
-
-#### BLACK SCHOLES
-
-@maybe_jit()
-def numerical_delta_black_scholes(flags, Ss, Ks, ts, rs, sigmas, bs):
-    deltas = []
-    for flag, S, K, t, r, sigma, b in zip(flags, Ss, Ks, ts, rs, sigmas, bs):
+def numerical_delta(model, flags, Ss, Ks, ts, rs, sigmas, bs):
+    deltas = np.empty(len(flags))
+    for i, (flag, S, K, t, r, sigma, b) in enumerate(zip(flags, Ss, Ks, ts, rs, sigmas, bs)):
         if t == 0.0:
             if S == K:
-                if flag > 0:  # call option
-                    delta = 0.5
-                if flag < 0:  # put option
-                    delta = -0.5
+                deltas[i] = 0.5 if flag > 0 else -0.5
             elif S > K:
-                if flag > 0:  # call option
-                    delta = 1.0
-                if flag < 0:  # put option
-                    delta = 0.0
+                deltas[i] = 1.0 if flag > 0 else 0.0
             else:
-                if flag > 0:  # call option
-                    delta = 0.0
-                if flag < 0:  # put option
-                    delta = -1.0
+                deltas[i] = 0.0 if flag > 0 else -1.0
         else:
-            delta = (black_scholes(flag, S + dS, K, t, r, sigma) - black_scholes(flag, S - dS, K, t, r, sigma)) / (
-                    2 * dS)
-        deltas.append(delta)
+            dS = _spot_bump(S)
+            deltas[i] = (_model_price(model, flag, S + dS, K, t, r, sigma, b)
+                         - _model_price(model, flag, S - dS, K, t, r, sigma, b)) / (2 * dS)
     return deltas
 
 
 @maybe_jit()
-def numerical_theta_black_scholes(flags, Ss, Ks, ts, rs, sigmas, bs):
-    thetas = []
-    for flag, S, K, t, r, sigma, b in zip(flags, Ss, Ks, ts, rs, sigmas, bs):
+def numerical_theta(model, flags, Ss, Ks, ts, rs, sigmas, bs):
+    """
+    The change of the price over one day, or down to expiration when at most one day is left: 0 at
+    expiration. vollib stops 0.00001 years before expiration instead, so its theta is positive at
+    expiration and just before it.
+    """
+    thetas = np.empty(len(flags))
+    for i, (flag, S, K, t, r, sigma, b) in enumerate(zip(flags, Ss, Ks, ts, rs, sigmas, bs)):
         if t <= 1. / 365.:
-            theta = black_scholes(flag, S, K, 0.00001, r, sigma) - black_scholes(flag, S, K, t, r, sigma)
+            thetas[i] = (_model_price(model, flag, S, K, 0.0, r, sigma, b)
+                         - _model_price(model, flag, S, K, t, r, sigma, b))
         else:
-            theta = black_scholes(flag, S, K, t - 1. / 365., r, sigma) - black_scholes(flag, S, K, t, r, sigma)
-        thetas.append(theta)
+            thetas[i] = (_model_price(model, flag, S, K, t - 1. / 365., r, sigma, b)
+                         - _model_price(model, flag, S, K, t, r, sigma, b))
     return thetas
 
 
 @maybe_jit()
-def numerical_vega_black_scholes(flags, Ss, Ks, ts, rs, sigmas, bs):
-    vegas = []
-
-    for flag, S, K, t, r, sigma, b in zip(flags, Ss, Ks, ts, rs, sigmas, bs):
-        vega = (black_scholes(flag, S, K, t, r, sigma + 0.01) - black_scholes(flag, S, K, t, r, sigma - 0.01)) / 2.
-        vegas.append(vega)
+def numerical_vega(model, flags, Ss, Ks, ts, rs, sigmas, bs):
+    """
+    The change of the price for one volatility point, 0.01: half the difference of the prices one point
+    above and one point below the volatility. A volatility below one point cannot fall by one point, so
+    it moves by 1/4096 of itself, and the difference is scaled to one point. Wider moves are wrong away
+    from the money: half the volatility left errors of up to 53% on real contracts. A volatility below
+    1e-300 is no volatility, and moves by one point like zero does.
+    """
+    vegas = np.empty(len(flags))
+    for i, (flag, S, K, t, r, sigma, b) in enumerate(zip(flags, Ss, Ks, ts, rs, sigmas, bs)):
+        if 1e-300 <= sigma < 0.01:
+            dsigma = sigma / 4096.
+            scale = 0.005 / dsigma
+        else:
+            dsigma = 0.01
+            scale = 0.5
+        vegas[i] = (_model_price(model, flag, S, K, t, r, sigma + dsigma, b)
+                    - _model_price(model, flag, S, K, t, r, sigma - dsigma, b)) * scale
     return vegas
 
 
 @maybe_jit()
-def numerical_rho_black_scholes(flags, Ss, Ks, ts, rs, sigmas, bs):
-    rhos = []
-
-    for flag, S, K, t, r, sigma, b in zip(flags, Ss, Ks, ts, rs, sigmas, bs):
-        rho = (black_scholes(flag, S, K, t, r + 0.01, sigma) - black_scholes(flag, S, K, t, r - 0.01, sigma)) / 2.
-        rhos.append(rho)
-
+def numerical_rho(model, flags, Ss, Ks, ts, rs, sigmas, bs):
+    rhos = np.empty(len(flags))
+    for i, (flag, S, K, t, r, sigma, b) in enumerate(zip(flags, Ss, Ks, ts, rs, sigmas, bs)):
+        rhos[i] = (_model_price(model, flag, S, K, t, r + 0.01, sigma, b + 0.01)
+                   - _model_price(model, flag, S, K, t, r - 0.01, sigma, b - 0.01)) / 2.
     return rhos
 
 
 @maybe_jit()
-def numerical_gamma_black_scholes(flags, Ss, Ks, ts, rs, sigmas, bs):
-    gammas = []
-
-    for flag, S, K, t, r, sigma, b in zip(flags, Ss, Ks, ts, rs, sigmas, bs):
+def numerical_gamma(model, flags, Ss, Ks, ts, rs, sigmas, bs):
+    gammas = np.empty(len(flags))
+    for i, (flag, S, K, t, r, sigma, b) in enumerate(zip(flags, Ss, Ks, ts, rs, sigmas, bs)):
         if t == 0:
-            gamma = np.inf if S == K else 0.0
+            gammas[i] = np.inf if S == K else 0.0
         else:
-            gamma = (black_scholes(flag, S + dS, K, t, r, sigma) - 2. * black_scholes(flag, S, K, t, r, sigma) + \
-                     black_scholes(flag, S - dS, K, t, r, sigma)) / dS ** 2.
-
-        gammas.append(gamma)
+            dS = _spot_bump(S)
+            gammas[i] = (_model_price(model, flag, S + dS, K, t, r, sigma, b)
+                         - 2. * _model_price(model, flag, S, K, t, r, sigma, b)
+                         + _model_price(model, flag, S - dS, K, t, r, sigma, b)) / dS ** 2.
     return gammas
 
 
-### BLACK SCHOLES MERTON
+class NumericalGreek:
+    """One greek of the public API. Subclasses name the greek and its kernel."""
 
+    name = None
+    kernel = None
 
-@maybe_jit()
-def numerical_delta_black_scholes_merton(flags, Ss, Ks, ts, rs, sigmas, bs):
-    deltas = []
-    for flag, S, K, t, r, sigma, b in zip(flags, Ss, Ks, ts, rs, sigmas, bs):
-        if t == 0.0:
-            if S == K:
-                if flag > 0:  # call option
-                    delta = 0.5
-                if flag < 0:  # put option
-                    delta = -0.5
-            elif S > K:
-                if flag > 0:  # call option
-                    delta = 1.0
-                if flag < 0:  # put option
-                    delta = 0.0
-            else:
-                if flag > 0:  # call option
-                    delta = 0.0
-                if flag < 0:  # put option
-                    delta = -1.0
+    @staticmethod
+    def kernel_arguments(flag, S, K, t, r, sigma, q, model, dtype):
+        """
+        Returns the arguments shared by every greek kernel: the pricing model, then the contract arrays
+        broadcast to one length, ending with the cost of carry of the model.
+        """
+        pricing_model = PricingModel.from_name(model)
+        flag = _preprocess_flags(flag, dtype=dtype)
+        if pricing_model is PricingModel.BLACK_SCHOLES_MERTON:
+            if q is None:
+                raise ValueError("Must pass a `q` to black scholes merton model (annualized continuous dividend yield).")
+            flag, S, K, t, r, sigma, q = maybe_format_data_and_broadcast(flag, S, K, t, r, sigma, q, dtype=dtype)
+            b = r - q
         else:
-            delta = (black_scholes_merton(flag, S + dS, K, t, r, sigma, r - b) - black_scholes_merton(flag, S - dS, K,
-                                                                                                      t, r,
-                                                                                                      sigma,
-                                                                                                      r - b)) / (
-                            2 * dS)
-        deltas.append(delta)
-    return deltas
+            flag, S, K, t, r, sigma = maybe_format_data_and_broadcast(flag, S, K, t, r, sigma, dtype=dtype)
+            b = r if pricing_model is PricingModel.BLACK_SCHOLES else np.zeros_like(r)
+        return pricing_model, flag, S, K, t, r, sigma, b
+
+    @classmethod
+    def evaluate(cls, flag, S, K, t, r, sigma, q, model, return_as, dtype):
+        values = cls.kernel(*cls.kernel_arguments(flag, S, K, t, r, sigma, q, model, dtype))
+        return PandasResult.series(values, cls.name, return_as, (flag, S, K, t, r, sigma, q))
 
 
-@maybe_jit()
-def numerical_theta_black_scholes_merton(flags, Ss, Ks, ts, rs, sigmas, bs):
-    thetas = []
-    for flag, S, K, t, r, sigma, b in zip(flags, Ss, Ks, ts, rs, sigmas, bs):
-        if t <= 1. / 365.:
-            theta = black_scholes_merton(flag, S, K, 0.00001, r, sigma, r - b) - black_scholes_merton(flag, S, K, t, r,
-                                                                                                      sigma,
-                                                                                                      r - b)
-        else:
-            theta = black_scholes_merton(flag, S, K, t - 1. / 365., r, sigma, r - b) - black_scholes_merton(flag, S, K,
-                                                                                                            t,
-                                                                                                            r, sigma,
-                                                                                                            r - b)
-        thetas.append(theta)
-    return thetas
+class Delta(NumericalGreek):
+    name = "delta"
+    kernel = staticmethod(numerical_delta)
 
 
-@maybe_jit()
-def numerical_vega_black_scholes_merton(flags, Ss, Ks, ts, rs, sigmas, bs):
-    vegas = []
-
-    for flag, S, K, t, r, sigma, b in zip(flags, Ss, Ks, ts, rs, sigmas, bs):
-        vega = (black_scholes_merton(flag, S, K, t, r, sigma + 0.01, r - b) - black_scholes_merton(flag, S, K, t, r,
-                                                                                                   sigma - 0.01,
-                                                                                                   r - b)) / 2.
-        vegas.append(vega)
-    return vegas
+class Gamma(NumericalGreek):
+    name = "gamma"
+    kernel = staticmethod(numerical_gamma)
 
 
-@maybe_jit()
-def numerical_rho_black_scholes_merton(flags, Ss, Ks, ts, rs, sigmas, bs):
-    rhos = []
-
-    for flag, S, K, t, r, sigma, b in zip(flags, Ss, Ks, ts, rs, sigmas, bs):
-        rho = (black_scholes_merton(flag, S, K, t, r + 0.01, sigma, r - b + 0.01) - black_scholes_merton(flag, S, K, t,
-                                                                                                         r - 0.01,
-                                                                                                         sigma,
-                                                                                                         r - b - 0.01)) / 2.
-        rhos.append(rho)
-
-    return rhos
+class Theta(NumericalGreek):
+    name = "theta"
+    kernel = staticmethod(numerical_theta)
 
 
-@maybe_jit()
-def numerical_gamma_black_scholes_merton(flags, Ss, Ks, ts, rs, sigmas, bs):
-    gammas = []
+class Rho(NumericalGreek):
+    name = "rho"
+    kernel = staticmethod(numerical_rho)
 
-    for flag, S, K, t, r, sigma, b in zip(flags, Ss, Ks, ts, rs, sigmas, bs):
-        if t == 0:
-            gamma = np.inf if S == K else 0.0
-        else:
-            gamma = (black_scholes_merton(flag, S + dS, K, t, r, sigma, r - b) - 2. * black_scholes_merton(flag, S, K,
-                                                                                                           t, r,
-                                                                                                           sigma,
-                                                                                                           r - b) + \
-                     black_scholes_merton(flag, S - dS, K, t, r, sigma, r - b)) / dS ** 2.
 
-        gammas.append(gamma)
-    return gammas
+class Vega(NumericalGreek):
+    name = "vega"
+    kernel = staticmethod(numerical_vega)

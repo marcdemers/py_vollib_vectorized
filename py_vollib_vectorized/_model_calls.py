@@ -1,18 +1,29 @@
+from enum import IntEnum
+
 import numpy as np
-from py_lets_be_rational.constants import *
-from py_lets_be_rational.rationalcubic import *
+from py_vollib_vectorized._lets_be_rational.constants import *
 
 from py_vollib_vectorized.util.greeks_helpers import _asymptotic_expansion_of_normalized_black_call, _normalised_intrinsic_call, \
     _small_t_expansion_of_normalized_black_call, _normalized_black_call_using_norm_cdf, \
     _normalised_black_call_using_erfcx
 
-implied_volatility_maximum_iterations = 2
 asymptotic_expansion_accuracy_threshold = -10
 small_t_expansion_of_normalized_black_threshold = 2 * SIXTEENTH_ROOT_DBL_EPSILON
 
-dS = .01
-
 from py_vollib_vectorized.util.jit_helper import maybe_jit
+
+
+class PricingModel(IntEnum):
+    BLACK = 0
+    BLACK_SCHOLES = 1
+    BLACK_SCHOLES_MERTON = 2
+
+    @classmethod
+    def from_name(cls, name):
+        for model in cls:
+            if model.name.lower() == name:
+                return model
+        raise ValueError("Model must be one of: `black`, `black_scholes`, `black_scholes_merton`")
 
 
 @maybe_jit()
@@ -54,6 +65,12 @@ def undiscounted_black(F, K, sigma, t, flag):
 
 
 @maybe_jit()
+def discounted_black(flag, F, K, t, r, sigma):
+    deflater = np.exp(-r * t)
+    return undiscounted_black(F, K, sigma, t, flag) * deflater
+
+
+@maybe_jit()
 def black_scholes(flag, S, K, t, r, sigma):
     deflater = np.exp(-r * t)
     F = S / deflater
@@ -80,23 +97,23 @@ def black(F, K, sigma, T, q):
 
 @maybe_jit()
 def _black_scholes_vectorized_call(flags, Ss, Ks, ts, rs, sigmas):
-    prices = []
-    for q, S, K, t, r, sigma in zip(flags, Ss, Ks, ts, rs, sigmas):
-        prices.append(black_scholes(q, S, K, t, r, sigma))
+    prices = np.empty(len(flags))
+    for i, (q, S, K, t, r, sigma) in enumerate(zip(flags, Ss, Ks, ts, rs, sigmas)):
+        prices[i] = black_scholes(q, S, K, t, r, sigma)
     return prices
 
 
 @maybe_jit()
-def _black_vectorized_call(Fs, Ks, sigmas, ts, flag):
-    prices = []
-    for F, K, sigma, T, q in zip(Fs, Ks, sigmas, ts, flag):
-        prices.append(black(F, K, sigma, T, q))
+def _black_vectorized_call(flags, Fs, Ks, ts, rs, sigmas):
+    prices = np.empty(len(flags))
+    for i, (q, F, K, t, r, sigma) in enumerate(zip(flags, Fs, Ks, ts, rs, sigmas)):
+        prices[i] = discounted_black(q, F, K, t, r, sigma)
     return prices
 
 
 @maybe_jit()
 def _black_scholes_merton_vectorized_call(flags, Ss, Ks, ts, rs, sigmas, qs):
-    prices = []
-    for f, S, K, t, r, sigma, q in zip(flags, Ss, Ks, ts, rs, sigmas, qs):
-        prices.append(black_scholes_merton(f, S, K, t, r, sigma, q))
+    prices = np.empty(len(flags))
+    for i, (f, S, K, t, r, sigma, q) in enumerate(zip(flags, Ss, Ks, ts, rs, sigmas, qs)):
+        prices[i] = black_scholes_merton(f, S, K, t, r, sigma, q)
     return prices

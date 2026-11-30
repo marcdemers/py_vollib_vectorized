@@ -2,17 +2,32 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from py_vollib.helpers.constants import FLOAT_MAX, MINUS_FLOAT_MAX
-from py_vollib.helpers.exceptions import PriceIsAboveMaximum, PriceIsBelowIntrinsic
+from vollib.helpers.constants import FLOAT_MAX, MINUS_FLOAT_MAX
+from vollib.helpers.exceptions import PriceIsAboveMaximum, PriceIsBelowIntrinsic
 
-binary_flag = {'c': 1, 'p': -1, 1: 1, -1: -1, '1': 1, '-1': -1}
+binary_flag = {'c': 1, 'p': -1, 'call': 1, 'put': -1, 1: 1, -1: -1, '1': 1, '-1': -1}
+
+
+def _flag_sign(flag):
+    if flag in binary_flag:
+        return binary_flag[flag]
+    if isinstance(flag, str) and flag.strip().lower() in binary_flag:
+        return binary_flag[flag.strip().lower()]
+    raise ValueError(
+        f"Unsupported flag {flag!r}. Use 'c' or 'call' for a call option and 'p' or 'put' for a put option "
+        f"(in any letter case), or 1 and -1.")
+
 
 def _preprocess_flags(flags, dtype):
-    return np.array([binary_flag[f] for f in flags], dtype=dtype)
+    codes, uniques = pd.factorize(np.ravel(np.asarray(flags)))
+    if np.any(codes < 0):
+        raise ValueError("Flags must not contain missing values.")
+    signs = np.array([_flag_sign(unique) for unique in uniques.tolist()], dtype=dtype)
+    return signs[codes]
 
 
 def _maybe_format_data(data, dtype):
-    if isinstance(data, (int, float)):
+    if isinstance(data, (int, float, np.number)):
         return np.array([data], dtype=dtype)
     elif isinstance(data, pd.Series):
         return data.values.astype(dtype)
@@ -31,12 +46,49 @@ def maybe_format_data_and_broadcast(*all_data, dtype):
     return [np.array(a, dtype=dtype) for a in np.broadcast_arrays(*data_numpy)]
 
 
-def _validate_data(*all_data):
-    number_elems = [len(x) for x in all_data]
-    check = np.all([x == number_elems[0] for x in number_elems])
-    if not check:
-        raise ValueError(
-            f"All input values must contain the same number of elements. Found number of elements = {number_elems}")
+class PandasResult:
+    """The values of one result as the object that `return_as` asks for."""
+
+    different_indexes = (
+        "The pandas inputs have different indexes, so the contracts have no row labels to return. "
+        "Give the inputs the same index, or pass their values, such as `S.to_numpy()`, to combine them by position."
+    )
+
+    @classmethod
+    def index(cls, inputs, length):
+        """
+        Returns the index shared by the pandas inputs that hold one value per contract, or None when no
+        input does. A pandas input of one value that is broadcast against longer inputs labels no contract.
+        """
+        indexes = [data.index for data in inputs if isinstance(data, (pd.Series, pd.DataFrame)) and len(data) == length]
+        if not indexes:
+            return None
+        if not all(indexes[0].equals(index) for index in indexes[1:]):
+            raise ValueError(cls.different_indexes)
+        return indexes[0]
+
+    @classmethod
+    def series(cls, values, name, return_as, inputs):
+        """Returns `values` as a Series or a one-column DataFrame named `name`, labelled like `inputs`, or as they are."""
+        if return_as == "series":
+            return pd.Series(values, index=cls.index(inputs, len(values)), name=name)
+        elif return_as == "dataframe":
+            return pd.DataFrame(values, index=cls.index(inputs, len(values)), columns=[name])
+        return values
+
+    @classmethod
+    def frame(cls, columns, inputs):
+        """Returns the arrays of `columns`, a dictionary, as the columns of a DataFrame labelled like `inputs`."""
+        length = len(next(iter(columns.values())))
+        return pd.DataFrame(columns, index=cls.index(inputs, length))
+
+
+def _report_invalid_contracts(invalid, description, exception, on_error):
+    if on_error == "ignore" or not np.any(invalid):
+        return
+    if on_error == "raise":
+        raise exception
+    warnings.warn("Found {} contracts at index {}".format(description, np.flatnonzero(invalid).tolist()), stacklevel=3)
 
 
 def _check_below_and_above_intrinsic(Ks, Fs, qs, prices, on_error):
@@ -49,49 +101,21 @@ def _check_below_and_above_intrinsic(Ks, Fs, qs, prices, on_error):
     _max_price[qs < 0] = Ks[qs < 0]
     _max_price[qs > 0] = Fs[qs > 0]
 
-    _below_intrinsic_array, _above_max_price = [], []
+    _below_intrinsic = prices < _intrinsic
+    _above_max_price = prices >= _max_price
+    _report_invalid_contracts(_below_intrinsic, "Below Intrinsic", PriceIsBelowIntrinsic, on_error)
+    _report_invalid_contracts(_above_max_price, "Above Maximum Price", PriceIsAboveMaximum, on_error)
 
-    if on_error != "ignore":
-        if np.any(prices < _intrinsic):
-            _below_intrinsic_array = np.argwhere(prices < _intrinsic).ravel().tolist()
-            if on_error == "warn":
-                warnings.warn(
-                    "Found Below Intrinsic contracts at index {}".format(_below_intrinsic_array),
-                    stacklevel=2)
-            elif on_error == "raise":
-                raise PriceIsBelowIntrinsic
-        if np.any(prices >= _max_price):
-            _above_max_price = np.argwhere(prices >= _max_price).ravel().tolist()
-            if on_error == "warn":
-                warnings.warn(
-                    "Found Above Maximum Price contracts at index {}".format(_above_max_price),
-                    stacklevel=2)
-            elif on_error == "raise":
-                raise PriceIsAboveMaximum
-
-    return _below_intrinsic_array, _above_max_price
+    return _below_intrinsic, _above_max_price
 
 
 def _check_minus_above_float(values, on_error):
-    _below_float_min_array, _above_float_max_array = [], []
-    if on_error != "ignore":
-        if np.any(values == FLOAT_MAX):
-            _above_float_max_array = np.argwhere(values == FLOAT_MAX).ravel().tolist()
-            if on_error == "warn":
-                warnings.warn(
-                    "Found PriceAboveMaximum contracts at index {}".format(_above_float_max_array)
-                )
-            elif on_error == "raise":
-                raise PriceIsAboveMaximum()
-        elif np.any(values == MINUS_FLOAT_MAX):
-            _below_float_min_array = np.argwhere(values == MINUS_FLOAT_MAX).ravel().tolist()
-            if on_error == "warn":
-                warnings.warn(
-                    "Found PriceBelowMaximum contracts at index {}".format(_below_float_min_array)
-                )
-            elif on_error == "raise":
-                PriceIsBelowIntrinsic()
-    return _below_float_min_array, _above_float_max_array
+    _below_float_min = values == MINUS_FLOAT_MAX
+    _above_float_max = values == FLOAT_MAX
+    _report_invalid_contracts(_above_float_max, "PriceAboveMaximum", PriceIsAboveMaximum, on_error)
+    _report_invalid_contracts(_below_float_min, "PriceBelowMaximum", PriceIsBelowIntrinsic, on_error)
+    return _below_float_min, _above_float_max
+
 
 def _validate_df_col(col, df):
     if not isinstance(col, str):

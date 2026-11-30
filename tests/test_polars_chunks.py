@@ -2,6 +2,10 @@
 The expressions on frames and columns of several chunks. Polars hands an expression the rows of one chunk
 at a time or whole columns, and the expression computes them in tasks of 1,024 rows.
 """
+import os
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -242,3 +246,44 @@ class TestSeveralErrors:
         signs = pl.col("flag").replace_strict({"c": 1.0, "p": -1.0})
         frame = Chain.priced("black_scholes", Pieces.rows).with_columns(signs)
         self.raises_for_the_first_row(frame, (3.0, 2.5, 0.0), "unsupported flag 2.5", parallel)
+
+
+class TestSeriesArgumentsOnFewThreads:
+    """
+    A Series among the arguments of an expression on a frame of several chunks. Before Polars 1.17, a pool of
+    few threads evaluates the chunks of the frame one at a time, with the whole Series. The size of the pool is
+    set when Polars is imported, so each case runs in a new interpreter.
+    """
+
+    code = """
+import polars as pl
+import py_vollib_vectorized.polars as pvp
+
+rows = 30
+frame = pl.DataFrame({
+    "flag": ["c", "p", "p"] * 10, "S": [90.0 + row for row in range(rows)], "K": [100.0 + row % 7 for row in range(rows)],
+    "t": [0.5] * rows, "r": [0.01] * rows, "sigma": [0.2 + row / 100 for row in range(rows)],
+})
+frame = frame.with_columns(pvp.black_scholes("flag", "S", "K", "t", "r", "sigma").alias("price"))
+pieces = pl.concat([frame.slice(0, 7), frame.slice(7, 12), frame.slice(19)], rechunk=False)
+strikes = pieces["K"].rechunk()
+assert pieces.n_chunks() == 3 and strikes.n_chunks() == 1
+for parallel in (False, True):
+    expressions = {
+        "price": lambda K: pvp.black_scholes("flag", "S", K, "t", "r", "sigma", parallel=parallel),
+        "volatility": lambda K: pvp.implied_volatility("price", "S", K, "t", "r", "flag", parallel=parallel),
+        "greeks": lambda K: pvp.all_greeks("flag", "S", K, "t", "r", "sigma", parallel=parallel),
+    }
+    for name, expression in expressions.items():
+        expected = frame.select(expression("K"))
+        assert pieces.select(expression(strikes)).equals(expected), name
+        assert pieces.lazy().select(expression(strikes)).collect().equals(expected), name
+print(pl.thread_pool_size())
+"""
+
+    @pytest.mark.parametrize("threads", [1, 2, 4])
+    def test_the_values_are_those_of_columns_of_the_frame(self, threads):
+        environment = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path), "POLARS_MAX_THREADS": str(threads)}
+        completed = subprocess.run([sys.executable, "-c", self.code], capture_output=True, text=True, env=environment)
+        assert completed.returncode == 0, completed.stderr
+        assert completed.stdout.strip() == str(threads)

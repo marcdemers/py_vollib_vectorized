@@ -18,6 +18,7 @@ class PluginFunction:
     library = Path(__file__).parent.parent
     symbol = None
     output_name = None
+    splits_series_with_the_frame = tuple(int(part) for part in pl.__version__.split(".")[:2]) >= (1, 17)
 
     @staticmethod
     def to_expr(value):
@@ -34,13 +35,17 @@ class PluginFunction:
         Returns the expression for the arguments `args` of the Rust function, named `output_name`.
         The expression is elementwise, with or without `parallel`: Polars may call it for the rows of
         one chunk or one batch at a time, on several threads, and `parallel` splits the rows of each call.
+
+        Before Polars 1.17, an expression that has a Series among its arguments is not elementwise: these
+        versions hand an elementwise plugin one chunk of the frame with the whole Series, whose lengths differ.
         """
+        whole_series = any(isinstance(arg, pl.Series) for arg in args)
         return register_plugin_function(
             plugin_path=cls.library,
             function_name=cls.symbol,
             args=[cls.to_expr(arg) for arg in args],
             kwargs={**kwargs, "parallel": bool(parallel)},
-            is_elementwise=True,
+            is_elementwise=cls.splits_series_with_the_frame or not whole_series,
         ).alias(cls.output_name)
 
 

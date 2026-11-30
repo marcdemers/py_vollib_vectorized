@@ -69,6 +69,7 @@ The results that change are listed first.
   A price that has no implied volatility gives a null as well, without a warning, where the pandas functions give NaN: Polars takes NaN for the greatest number when it compares and sorts.
   Polars is optional: `pip install "py_vollib_vectorized[polars]"` installs it, and Polars 1.0 or later is supported.
   Polars 1.3.0 cannot run the expressions of a plugin in `group_by` and `over`: use another release there.
+  Before Polars 1.17, an expression that takes a `polars.Series` as an argument is evaluated on whole columns, not chunk by chunk: these versions hand a plugin one chunk of the frame with the whole Series.
 - **`parallel=True`** splits the contracts of one Polars expression over every core.
   Set it for frames in one or a few chunks on the in-memory engine, and in `group_by` and `over`.
   Polars uses every core by itself for frames in many chunks and with the streaming engine, where `parallel=True` is not needed.

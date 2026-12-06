@@ -38,7 +38,14 @@ def _maybe_format_data(data, dtype):
         return np.array(data, dtype=dtype)
     elif isinstance(data, np.ndarray):
         return data.astype(dtype=dtype)
-    raise ValueError(f"Data type {type(data)} unsupported, must be in: list, tuple, np.array, pd.Series.")
+    elif hasattr(data, "__array__"):  # an array of another library, such as a Polars Series or a pyarrow array
+        values = np.asarray(data, dtype=dtype)
+        if values.ndim > 2 or (values.ndim == 2 and values.shape[1] != 1):
+            raise ValueError(f"You passed a `{type(data).__module__.split('.')[0]}.{type(data).__name__}` object of "
+                             f"shape {values.shape}, which contains more than (1) column! Pass one value per contract.")
+        return values
+    raise ValueError(f"Data type {type(data)} unsupported, must be in: list, tuple, np.array, pd.Series, "
+                     "or a one-dimensional object that numpy turns into an array.")
 
 
 def maybe_format_data_and_broadcast(*all_data, dtype):
@@ -102,7 +109,11 @@ def _check_below_and_above_intrinsic(Ks, Fs, qs, prices, on_error):
     _max_price[qs > 0] = Fs[qs > 0]
 
     _below_intrinsic = prices < _intrinsic
-    _above_max_price = prices >= _max_price
+    # A price at the maximum has no implied volatility. A contract whose underlying price or strike is not positive
+    # has no time value: its maximum is also its intrinsic value, and a price at it is its value, not above it.
+    # The exemption reads the inputs, not the two bounds, which also round to the same number for a positive strike
+    # or underlying price that is tiny next to the other.
+    _above_max_price = (prices >= _max_price) & ((prices > _intrinsic) | ((Ks > 0) & (Fs > 0)))
     _report_invalid_contracts(_below_intrinsic, "Below Intrinsic", PriceIsBelowIntrinsic, on_error)
     _report_invalid_contracts(_above_max_price, "Above Maximum Price", PriceIsAboveMaximum, on_error)
 

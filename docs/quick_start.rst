@@ -112,6 +112,9 @@ By default, all input arguments are broadcasted to the largest input argument.
 If you supply unbroadcastable inputs (e.g. a 2-item list and a 3-item list), a :obj:`ValueError` is generated.
 
 Again, you can supply the inputs as :obj:`int`, :obj:`float`, :obj:`list`, :obj:`tuple`, :obj:`numpy.array` or :obj:`pandas.Series`, or a mix of all of those.
+Any other one-dimensional object that numpy turns into an array works as well, such as a Polars Series or a pyarrow array.
+An object of one column counts as one-dimensional, and one of more columns raises a :obj:`ValueError`.
+To price a Polars DataFrame, use the Polars expressions (see :doc:`polars`).
 You can also ask to return the result in a specific format (see documentation of the specific functions for the accepted formats).
 
 

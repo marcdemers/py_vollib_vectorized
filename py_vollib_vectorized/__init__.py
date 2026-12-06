@@ -40,11 +40,29 @@ __all__ = [
 
 
 class repr_partial(partial):
+    # The arguments that the replaced `vollib` function names differently: {name in vollib: name in this package}.
+    vollib_names = {}
+
+    def __call__(self, /, *args, **keywords):
+        for vollib_name, name in self.vollib_names.items():
+            if vollib_name in keywords:
+                if name in keywords:
+                    raise TypeError(f"{self.__name__}() got the argument {name!r} twice, also as {vollib_name!r}")
+                keywords[name] = keywords.pop(vollib_name)
+        return super().__call__(*args, **keywords)
+
+    def vollib_signature(self):
+        """The signature of the vectorized function, with the arguments named as in the replaced `vollib` function."""
+        shown_names = {name: vollib_name for vollib_name, name in self.vollib_names.items()}
+        signature = inspect.signature(self.func)
+        return signature.replace(parameters=[p.replace(name=shown_names.get(p.name, p.name))
+                                             for p in signature.parameters.values()])
+
     def __repr__(self):
         return "Vectorized implementation of <{fn}({args}{kwargs})>".format(fn=self.func.__name__.replace("vectorized_", ""),
                                                           args=", ".join(repr(a) for a in self.args),
                                                           kwargs=", ".join(
-                                                              [p.name for p in inspect.signature(self.func).parameters.values() if
+                                                              [p.name for p in self.vollib_signature().parameters.values() if
                                                                p.kind == p.POSITIONAL_OR_KEYWORD] +
                                                               [str(k) + "=" + str(v) for k, v in self.keywords.items()]
                                                           )
@@ -78,6 +96,12 @@ class VollibPatch:
         "vega": vectorized_vega,
     }
     scalar_functions = {}
+    # vollib calls the underlying price of the Black model `F`, and the price of its implied volatility
+    # `discounted_option_price`. The patched functions take these names as well, for calls by keyword.
+    vollib_names = {
+        "vollib.black.implied_volatility": {"discounted_option_price": "price"},
+        "vollib.black.greeks.numerical": {"F": "S"},
+    }
 
     @classmethod
     def replacements(cls):
@@ -96,7 +120,12 @@ class VollibPatch:
             if isinstance(namespace[name], repr_partial):
                 continue
             cls.scalar_functions[module_name, name] = namespace[name]
-            namespace[name] = update_wrapper(repr_partial(vectorized, **keywords), vectorized)
+            patched = update_wrapper(repr_partial(vectorized, **keywords), vectorized)
+            patched.vollib_names = cls.vollib_names.get(module_name, {})
+            # inspect.signature, help() and editors read this, where they would follow __wrapped__ to the names
+            # of the vectorized function.
+            patched.__signature__ = patched.vollib_signature()
+            namespace[name] = patched
 
     @classmethod
     def restore(cls):

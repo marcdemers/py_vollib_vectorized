@@ -187,3 +187,11 @@ class TestArguments:
     def test_empty_frame(self):
         result = OptionFrame.price(OptionFrame.build().iloc[:0], sigma_col="sigma")
         assert result.shape == (0, 6)
+
+
+@pytest.mark.parametrize("lazy", [False, True], ids=["DataFrame", "LazyFrame"])
+def test_a_polars_frame_is_pointed_to_the_polars_function(lazy):
+    pl = pytest.importorskip("polars")
+    frame = pl.DataFrame(OptionFrame.build().to_dict(orient="list"))
+    with pytest.raises(TypeError, match="py_vollib_vectorized.polars.price_dataframe"):
+        price_dataframe(frame.lazy() if lazy else frame, **OptionFrame.column_arguments, sigma_col="sigma")

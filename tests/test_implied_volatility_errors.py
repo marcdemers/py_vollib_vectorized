@@ -89,6 +89,57 @@ class TestContractsWithoutAnImpliedVolatility:
         assert_allclose(values, [0.0, 0.0], atol=0.0)
 
 
+class TestContractsWithoutTimeValue:
+    """
+    With an underlying price or a strike that is not positive, the intrinsic value of a contract is also its
+    maximum price: a call on an underlying at 0 is worth 0, a put struck at 0 is worth 0, and a call struck at 0
+    is worth the underlying price. Such a price is the value of the contract, not a price above its maximum.
+    The contract has no implied volatility, so it is NaN like the contracts above, without a warning or an error.
+    """
+
+    whole_values = [("c", 0.0, 100.0, 0.0), ("p", 100.0, 0.0, 0.0), ("c", -5.0, 100.0, 0.0),
+                    ("p", 100.0, -5.0, 0.0), ("c", 100.0, 0.0, 100.0)]
+
+    @staticmethod
+    def implied_volatility_with_first_row(flag, S, K, price, on_error):
+        return vectorized_implied_volatility(
+            [price, 5.0], [S, 100.0], [K, 100.0], 0.5, 0.01, [flag, "c"], on_error=on_error, return_as="numpy")
+
+    @pytest.mark.parametrize("flag, S, K, price", whole_values)
+    @pytest.mark.parametrize("on_error", ["warn", "raise"])
+    def test_the_value_of_the_contract_is_nan_without_warning_or_error(self, flag, S, K, price, on_error, upstream):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            values = self.implied_volatility_with_first_row(flag, S, K, price, on_error)
+        assert np.isnan(values[0])
+        expected = upstream.implied_volatility_functions["black_scholes"](5.0, 100.0, 100.0, 0.5, 0.01, "c")
+        assert_allclose(values[1], expected, rtol=1e-10)
+
+    def test_a_price_above_the_value_is_still_above_the_maximum(self):
+        with pytest.raises(PriceIsAboveMaximum):
+            self.implied_volatility_with_first_row("c", 0.0, 100.0, 5.0, "raise")
+
+    def test_a_price_below_the_value_is_still_below_the_intrinsic_value(self):
+        with pytest.raises(PriceIsBelowIntrinsic):
+            self.implied_volatility_with_first_row("c", 100.0, 0.0, 5.0, "raise")
+
+    @pytest.mark.parametrize("flag, S, K", [("c", 100.0, 1e-15), ("p", 1e-20, 100.0), ("c", 100.0, 100.0)])
+    def test_a_price_at_the_maximum_with_positive_inputs_is_still_above_it(self, flag, S, K):
+        """
+        With an underlying price and a strike above 0 the contract has time value, and a price at its maximum has
+        no implied volatility. That holds when the maximum and the intrinsic value round to the same number, as
+        they do for a strike of 1e-15 next to an underlying price of 100, or the other way around.
+        """
+        price = S if flag == "c" else K
+        arguments = dict(price=[price, 5.0], S=[S, 100.0], K=[K, 100.0], t=1.0, r=0.0, flag=[flag, "c"],
+                         return_as="numpy")
+        with pytest.warns(UserWarning, match=r"Above Maximum Price contracts at index \[0\]"):
+            values = vectorized_implied_volatility(**arguments, on_error="warn")
+        assert np.isnan(values[0])
+        with pytest.raises(PriceIsAboveMaximum):
+            vectorized_implied_volatility(**arguments, on_error="raise")
+
+
 class TestModelArguments:
     def test_dividend_yield_broadcasts_against_scalar_inputs(self, upstream):
         yields = [0.0, 0.02, 0.05]

@@ -1,6 +1,28 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## Unreleased
+
+### Fixed
+
+- The implied volatility functions no longer report the value of a contract without time value as a price above its maximum.
+  With an underlying price or a strike that is not positive, the intrinsic value of a contract is also its maximum price: 0 for a call on an underlying at 0 or a put struck at 0, the underlying price for a call struck at 0.
+  That price warned "Found Above Maximum Price contracts", and `on_error="raise"` raised `PriceIsAboveMaximum` for the whole call.
+  The contract has no implied volatility and stays NaN, now without a warning or an error.
+  A price above or below its value is still reported, and contracts with an underlying price and a strike above 0 are checked as before.
+- The patched Black functions of `vollib` take their arguments by the names that `vollib` gives them.
+  `vollib` calls the underlying price of the Black model `F` and the price of its implied volatility `discounted_option_price`, where the vectorized functions call them `S` and `price`.
+  After the import, a call such as `vollib.black.greeks.numerical.delta(flag="c", F=100, K=95, t=0.5, r=0.02, sigma=0.25)` raised `TypeError`, and so did `vollib.black.implied_volatility.implied_volatility` with `discounted_option_price=`.
+  The patched functions now take both names, and show the names of `vollib` in their representation and in their signature, which `help()` and editors read.
+
+### Added
+
+- The functions of the pandas API take any one-dimensional input that numpy turns into an array, such as a Polars Series or a pyarrow array.
+  They raised `ValueError` for anything but numbers, lists, tuples, numpy arrays and pandas objects.
+  An input of one column, such as a Polars DataFrame of one column, gives one value per contract, and one of more columns raises `ValueError`.
+- `price_dataframe` raises `TypeError` for a Polars DataFrame or LazyFrame, and names `py_vollib_vectorized.polars.price_dataframe`, which prices them.
+  It raised `ValueError: Data type <class 'polars.series.series.Series'> unsupported` for a DataFrame and `TypeError: LazyFrame is not subscriptable` for a LazyFrame.
+
+## 1.0.0 (2026-11-30)
 
 The first release since 0.1.1.
 It installs and runs on current versions of Python, numba, numpy, pandas and vollib, corrects the Black model, and fixes `price_dataframe` on frames that do not have the default index.

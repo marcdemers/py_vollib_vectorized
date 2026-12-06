@@ -38,7 +38,14 @@ def _maybe_format_data(data, dtype):
         return np.array(data, dtype=dtype)
     elif isinstance(data, np.ndarray):
         return data.astype(dtype=dtype)
-    raise ValueError(f"Data type {type(data)} unsupported, must be in: list, tuple, np.array, pd.Series.")
+    elif hasattr(data, "__array__"):  # an array of another library, such as a Polars Series or a pyarrow array
+        values = np.asarray(data, dtype=dtype)
+        if values.ndim > 2 or (values.ndim == 2 and values.shape[1] != 1):
+            raise ValueError(f"You passed a `{type(data).__module__.split('.')[0]}.{type(data).__name__}` object of "
+                             f"shape {values.shape}, which contains more than (1) column! Pass one value per contract.")
+        return values
+    raise ValueError(f"Data type {type(data)} unsupported, must be in: list, tuple, np.array, pd.Series, "
+                     "or a one-dimensional object that numpy turns into an array.")
 
 
 def maybe_format_data_and_broadcast(*all_data, dtype):

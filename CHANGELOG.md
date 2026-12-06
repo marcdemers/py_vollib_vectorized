@@ -14,6 +14,14 @@
   After the import, a call such as `vollib.black.greeks.numerical.delta(flag="c", F=100, K=95, t=0.5, r=0.02, sigma=0.25)` raised `TypeError`, and so did `vollib.black.implied_volatility.implied_volatility` with `discounted_option_price=`.
   The patched functions now take both names, and show the names of `vollib` in their representation and in their signature, which `help()` and editors read.
 
+### Added
+
+- The functions of the pandas API take any one-dimensional input that numpy turns into an array, such as a Polars Series or a pyarrow array.
+  They raised `ValueError` for anything but numbers, lists, tuples, numpy arrays and pandas objects.
+  An input of one column, such as a Polars DataFrame of one column, gives one value per contract, and one of more columns raises `ValueError`.
+- `price_dataframe` raises `TypeError` for a Polars DataFrame or LazyFrame, and names `py_vollib_vectorized.polars.price_dataframe`, which prices them.
+  It raised `ValueError: Data type <class 'polars.series.series.Series'> unsupported` for a DataFrame and `TypeError: LazyFrame is not subscriptable` for a LazyFrame.
+
 ## 1.0.0 (2026-11-30)
 
 The first release since 0.1.1.

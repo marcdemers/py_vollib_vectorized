@@ -50,16 +50,60 @@ class TestFlags:
             vectorized_black_scholes(flags, 100.0, 95.0, 0.5, 0.01, 0.2)
 
 
+class ArrayOfAnotherLibrary:
+    """Values that numpy turns into an array through `__array__`, as it does a Polars Series or a pyarrow array."""
+
+    def __init__(self, values):
+        self.values = values
+
+    def __array__(self, dtype=None, copy=None):
+        return np.array(self.values, dtype=dtype)
+
+
 class TestInputContainers:
     strikes = [90.0, 100.0, 115.0]
 
     @pytest.mark.parametrize(
-        "container", [list, tuple, np.array, pd.Series, lambda values: pd.DataFrame({"K": values})]
+        "container",
+        [list, tuple, np.array, pd.Series, lambda values: pd.DataFrame({"K": values}), ArrayOfAnotherLibrary],
     )
     def test_numeric_containers(self, container, upstream):
         prices = vectorized_black_scholes("c", 100.0, container(self.strikes), 0.5, 0.01, 0.2, return_as="numpy")
         black_scholes = upstream.price_functions["black_scholes"]
         assert_allclose(prices, [black_scholes("c", 100.0, strike, 0.5, 0.01, 0.2) for strike in self.strikes], rtol=1e-12)
+
+    def test_polars_series(self):
+        pl = pytest.importorskip("polars")
+        strikes = pl.Series([90.0, None, 115.0])
+        prices = vectorized_black_scholes("c", 100.0, strikes, 0.5, 0.01, 0.2, return_as="numpy")
+        expected = vectorized_black_scholes("c", 100.0, [90.0, np.nan, 115.0], 0.5, 0.01, 0.2, return_as="numpy")
+        np.testing.assert_array_equal(prices, expected)
+        assert np.isnan(prices[1])
+        ivs = vectorized_implied_volatility(pl.Series(prices), 100.0, strikes, 0.5, 0.01, pl.Series(["c"] * 3),
+                                            on_error="ignore", return_as="series")
+        assert isinstance(ivs, pd.Series)
+        assert_allclose(ivs.to_numpy()[[0, 2]], [0.2, 0.2], rtol=1e-9)
+
+    @pytest.mark.parametrize("library", ["another", "polars"])
+    def test_an_array_of_one_column_is_one_value_per_contract(self, library):
+        if library == "polars":
+            strikes = pytest.importorskip("polars").DataFrame({"K": self.strikes})
+        else:
+            strikes = ArrayOfAnotherLibrary([[strike] for strike in self.strikes])
+        prices = vectorized_black_scholes("c", 100.0, strikes, 0.5, 0.01, 0.2, return_as="numpy")
+        expected = vectorized_black_scholes("c", 100.0, self.strikes, 0.5, 0.01, 0.2, return_as="numpy")
+        np.testing.assert_array_equal(prices, expected)
+
+    @pytest.mark.parametrize("library", ["another", "polars"])
+    def test_an_array_of_more_than_one_column_raises(self, library):
+        """Its values would be read row by row, as four strikes."""
+        columns = {"a": [90.0, 100.0], "b": [110.0, 120.0]}
+        if library == "polars":
+            strikes = pytest.importorskip("polars").DataFrame(columns)
+        else:
+            strikes = ArrayOfAnotherLibrary(np.column_stack(list(columns.values())))
+        with pytest.raises(ValueError, match=r"more than \(1\) column"):
+            vectorized_black_scholes("c", 100.0, strikes, 0.5, 0.01, 0.2)
 
     @pytest.mark.parametrize("scalar", [100, 100.0, np.int64(100), np.int32(100), np.float32(100.0), np.float64(100.0)])
     def test_python_and_numpy_scalars(self, scalar, upstream):

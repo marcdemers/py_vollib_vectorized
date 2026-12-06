@@ -60,6 +60,9 @@ def price_dataframe(df, *, flag_col=None, underlying_price_col=None, strike_col=
     0 	2.895588 	0.467506 	0.046795 	-0.045900 	0.083035 	0.168926
     1 	0.611094 	-0.136447 	0.025739 	-0.005335 	-0.027151 	0.092838
     """
+    if type(df).__module__.split(".")[0] == "polars":
+        raise TypeError("`price_dataframe` takes a pandas DataFrame. For a Polars DataFrame or LazyFrame, use "
+                        "`py_vollib_vectorized.polars.price_dataframe`, which takes the same column arguments.")
     assert flag_col is not None, "You must specify a `flag_col` argument!"
     assert underlying_price_col is not None, "You must specify a `underlying_price_col` argument!"
     assert strike_col is not None, "You must specify a `strike_col` argument!"

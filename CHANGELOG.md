@@ -1,6 +1,19 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## Unreleased
+
+### Results that change
+
+- **Vega moves every volatility by 1/4096 of itself.**
+  In 1.0.0 only a volatility below one volatility point (0.01) moved by a share of itself, and one of one point or more moved by one point up and down, as in vollib.
+  So vega jumped at a volatility of 0.01: for a call struck at 102 on an underlying at 100, with 3 months to expiration and no interest rate, it was 7.9e-05 just below 0.01 and 4.5e-03, 57 times as much, at 0.01, where the vega of the pricing model is 7.9e-05.
+  A move of one point is too wide away from the money and at low volatilities: on a grid of 49,438 Black-Scholes contracts whose vega is more than a millionth of the underlying price, it was off by more than 1% for 90% of the contracts with a volatility between 1% and 2%, 82% between 2% and 5%, 44% between 5% and 10% and 4% from 10% up, and up to a factor of 127.
+  On the same grid vega is now within 0.0003% of the vega of the pricing model.
+  For volatilities of 10% or more the values change by 0.003% at the median.
+  The patched numerical vega of `vollib` therefore no longer returns the numbers of the scalar function from one point up.
+  A volatility of zero or less, below 1e-300, infinite or missing still moves by one point, and its vega does not change.
+
+## 1.0.0 (2026-11-30)
 
 The first release since 0.1.1.
 It installs and runs on current versions of Python, numba, numpy, pandas and vollib, corrects the Black model, and fixes `price_dataframe` on frames that do not have the default index.

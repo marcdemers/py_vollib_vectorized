@@ -69,15 +69,16 @@ def numerical_theta(model, flags, Ss, Ks, ts, rs, sigmas, bs):
 @maybe_jit()
 def numerical_vega(model, flags, Ss, Ks, ts, rs, sigmas, bs):
     """
-    The change of the price for one volatility point, 0.01: half the difference of the prices one point
-    above and one point below the volatility. A volatility below one point cannot fall by one point, so
-    it moves by 1/4096 of itself, and the difference is scaled to one point. Wider moves are wrong away
-    from the money: half the volatility left errors of up to 53% on real contracts. A volatility below
-    1e-300 is no volatility, and moves by one point like zero does.
+    The change of the price for one volatility point, 0.01: the difference of the prices just above and
+    just below the volatility, which moves by 1/4096 of itself, scaled to one point. Wider moves are wrong
+    away from the money and at low volatilities: a move of one point up and down, as in vollib, cannot be
+    taken below one point and is off by more than 1% for most contracts away from the money with a
+    volatility below 5%, and half the volatility left errors of up to 53% on real contracts. A volatility
+    below 1e-300 is no volatility, and moves by one point like zero does, and so does an infinite volatility.
     """
     vegas = np.empty(len(flags))
     for i, (flag, S, K, t, r, sigma, b) in enumerate(zip(flags, Ss, Ks, ts, rs, sigmas, bs)):
-        if 1e-300 <= sigma < 0.01:
+        if 1e-300 <= sigma < np.inf:
             dsigma = sigma / 4096.
             scale = 0.005 / dsigma
         else:

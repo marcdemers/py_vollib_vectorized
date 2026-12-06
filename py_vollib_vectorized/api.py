@@ -57,8 +57,8 @@ def price_dataframe(df, *, flag_col=None, underlying_price_col=None, strike_col=
     >>> df['IV'] = 0.2
     >>> price_dataframe(df, flag_col='Flag', underlying_price_col='S', strike_col='K', annualized_tte_col='T', riskfree_rate_col='R', sigma_col='IV', model='black_scholes', inplace=False)
         Price 	    delta 	    gamma 	    theta 	    rho 	    vega
-    0 	2.895588 	0.467506 	0.046795 	-0.045900 	0.083035 	0.168926
-    1 	0.611094 	-0.136447 	0.025739 	-0.005335 	-0.027151 	0.092838
+    0 	2.895588 	0.467506 	0.046795 	-0.045900 	0.083035 	0.168929
+    1 	0.611094 	-0.136447 	0.025739 	-0.005335 	-0.027151 	0.092919
     """
     assert flag_col is not None, "You must specify a `flag_col` argument!"
     assert underlying_price_col is not None, "You must specify a `underlying_price_col` argument!"
@@ -148,7 +148,7 @@ def get_all_greeks(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", r
      'gamma': array([0.0467948, 0.0257394]),
      'theta': array([-0.04589963, -0.00533543]),
      'rho': array([ 0.0830349 , -0.02715114]),
-     'vega': array([0.16892575, 0.0928379 ])}
+     'vega': array([0.16892925, 0.09291924])}
     """
     arguments = NumericalGreek.kernel_arguments(flag, S, K, t, r, sigma, q, model, dtype)
     greeks = {greek.name: greek.kernel(*arguments) for greek in (Delta, Gamma, Theta, Rho, Vega)}

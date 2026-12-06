@@ -142,12 +142,12 @@ impl Contract {
         Self { sigma, ..*self }.price()
     }
 
-    /// The change of the price for one volatility point, 0.01: half the difference of the prices
-    /// one point above and one point below the volatility. A volatility below one point cannot
-    /// fall by one point, so it moves by 1/4096 of itself, and the difference is scaled to one
-    /// point. A volatility below 1e-300 is no volatility, and moves by one point like zero does.
+    /// The change of the price for one volatility point, 0.01: the difference of the prices just
+    /// above and just below the volatility, which moves by 1/4096 of itself, scaled to one point.
+    /// A volatility below 1e-300 is no volatility, and moves by one point like zero does, and so
+    /// does an infinite volatility.
     fn vega(&self) -> f64 {
-        let (step, scale) = if (1e-300..0.01).contains(&self.sigma) {
+        let (step, scale) = if (1e-300..f64::INFINITY).contains(&self.sigma) {
             let step = self.sigma / 4096.0;
             (step, 0.005 / step)
         } else {

@@ -64,8 +64,8 @@ It computes them together from eight option prices per contract, where the five 
 
     >>> greeks = df.select(pvp.all_greeks("flag", "S", "K", "t", "r", "sigma")).unnest("greeks")
     >>> greeks.select(pl.all().round(6)).to_dicts()
-    [{'delta': 0.467506, 'gamma': 0.046795, 'theta': -0.0459, 'rho': 0.083035, 'vega': 0.168926},
-     {'delta': -0.136447, 'gamma': 0.025739, 'theta': -0.005335, 'rho': -0.027151, 'vega': 0.092838}]
+    [{'delta': 0.467506, 'gamma': 0.046795, 'theta': -0.0459, 'rho': 0.083035, 'vega': 0.168929},
+     {'delta': -0.136447, 'gamma': 0.025739, 'theta': -0.005335, 'rho': -0.027151, 'vega': 0.092919}]
 
 .. list-table::
     :header-rows: 1
@@ -223,10 +223,10 @@ It takes the keyword arguments of the pandas :func:`~py_vollib_vectorized.api.pr
     >>> priced.columns
     ['expiry', 'flag', 'S', 'K', 't', 'mid', 'IV', 'delta', 'gamma', 'theta', 'rho', 'vega']
     >>> priced.select(pl.col("IV", "delta", "vega").round(6)).to_dicts()
-    [{'IV': 0.230425, 'delta': 0.276933, 'vega': 0.105846},
-     {'IV': 0.226348, 'delta': -0.213507, 'vega': 0.091983},
-     {'IV': 0.215134, 'delta': 0.441936, 'vega': 0.279086},
-     {'IV': 0.218821, 'delta': -0.306495, 'vega': 0.248176}]
+    [{'IV': 0.230425, 'delta': 0.276933, 'vega': 0.10588},
+     {'IV': 0.226348, 'delta': -0.213507, 'vega': 0.092025},
+     {'IV': 0.215134, 'delta': 0.441936, 'vega': 0.279102},
+     {'IV': 0.218821, 'delta': -0.306495, 'vega': 0.248221}]
 
 It differs from the pandas function in four ways:
 

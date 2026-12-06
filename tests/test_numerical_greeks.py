@@ -170,11 +170,12 @@ class TestThetaAtTheMoney:
 
 
 @pytest.mark.parametrize("model", UpstreamReference.model_names)
-class TestVegaBelowOneVolatilityPoint:
+class TestVegaMovesTheVolatilityByAShareOfItself:
     """
-    Vega is the change of the price for one volatility point, from the prices one point above and one
-    point below the volatility. A volatility below one point cannot fall by one point: vollib prices
-    at a negative volatility, which gives the intrinsic value. Such a volatility moves by 1/4096 of
+    Vega is the change of the price for one volatility point (0.01). vollib takes it from the prices one
+    point above and one point below the volatility. A volatility below one point cannot fall by one point:
+    vollib prices at a negative volatility, which gives the intrinsic value. Above one point, a move of one
+    point is still too wide away from the money and at low volatilities. The volatility moves by 1/4096 of
     itself instead, and the difference of the prices is scaled to one point.
     """
 
@@ -201,13 +202,55 @@ class TestVegaBelowOneVolatilityPoint:
         dividend = {"black": contracts["r"], "black_scholes": 0.0 * contracts["r"], "black_scholes_merton": contracts["q"]}
         return contracts.assign(K=contracts["K"] * np.exp((contracts["q"] - dividend[model]) * contracts["t"]))
 
-    def test_vega_is_the_derivative_of_the_price(self, model):
-        volatilities = (0.0001, 0.001, 0.005, 0.00923, np.nextafter(self.one_point, 0.0))
+    @pytest.mark.parametrize(
+        "volatilities",
+        [(0.0001, 0.001, 0.005, 0.00923, np.nextafter(0.01, 0.0)),
+         (0.01, np.nextafter(0.01, 1.0), 0.0105, 0.02, 0.05, 0.15, 0.4, 1.0)],
+        ids=["below one point", "from one point up"],
+    )
+    def test_vega_is_the_derivative_of_the_price(self, model, volatilities):
         contracts = self.carried(model, self.contracts(volatilities))
         expected = ClosedForm.vega(model, contracts)
         assert (expected > 1e-9 * contracts["S"]).all()
         assert_allclose(VectorizedCalls.greek(model, "vega", contracts), expected, rtol=1e-5, atol=0.0)
         assert_allclose(VectorizedCalls.all_greeks(model, contracts)["vega"], expected, rtol=1e-5, atol=0.0)
+
+    def test_vega_is_the_derivative_of_the_price_at_the_edges(self, model):
+        """
+        Negative interest rates, expirations from about an hour to 30 years, and volatilities up to 1000%, with
+        strikes from 1/148 to 148 times the underlying price. Far from the money the price is nearly its
+        intrinsic value or nearly its maximum, and vega is a small difference of two such prices, so it is
+        compared to the underlying price there.
+        """
+        rows = [
+            {"flag": flag, "S": S, "K": S * np.exp(np.clip((r - q) * t - deviations * sigma * np.sqrt(t), -5.0, 5.0)),
+             "t": t, "r": r, "sigma": sigma, "q": q}
+            for sigma in (0.005, 0.05, 0.3, 3.0, 10.0)
+            for S in (0.8, 100.0, 5000.0)
+            for t in (1e-4, 0.25, 30.0)
+            for r, q in ((-0.01, 0.0), (-0.005, 0.01), (0.0, 0.0), (0.05, 0.02))
+            for deviations in (-4.0, -1.0, 0.0, 1.5, 4.0)
+            for flag in ("c", "p")
+        ]
+        contracts = self.carried(model, pd.DataFrame(rows))
+        expected = ClosedForm.vega(model, contracts) / contracts["S"]
+        for vegas in (VectorizedCalls.greek(model, "vega", contracts),
+                      VectorizedCalls.all_greeks(model, contracts)["vega"]):
+            assert_allclose(vegas / contracts["S"], expected, rtol=1e-5, atol=1e-10)
+
+    def test_vega_does_not_jump_at_one_point(self, model):
+        """
+        Below one point the volatility moved by a share of itself, from one point up by one point. For a call
+        struck at 102 on an underlying at 100, with 3 months to expiration and no interest rate, vega was
+        7.9e-05 just below a volatility of 0.01 and 4.5e-03, 57 times as much, at 0.01.
+        """
+        volatilities = (np.nextafter(self.one_point, 0.0), self.one_point, np.nextafter(self.one_point, 1.0))
+        vegas = VectorizedCalls.greek(model, "vega", self.carried(model, self.contracts(volatilities))).reshape(3, -1)
+        assert_allclose(vegas[1], vegas[0], rtol=1e-6, atol=0.0)
+        assert_allclose(vegas[2], vegas[1], rtol=1e-6, atol=0.0)
+        call = VectorizedCalls.greek(model, "vega", pd.DataFrame(
+            {"flag": "c", "S": 100.0, "K": 102.0, "t": 0.25, "r": 0.0, "sigma": volatilities[:2], "q": 0.0}))
+        assert_allclose(call, [7.90786e-05, 7.90786e-05], rtol=1e-5)
 
     def test_the_numerical_vega_of_vollib_is_far_from_it(self, model, upstream):
         contracts = self.carried(model, self.contracts((0.001, 0.005, 0.00923)))
@@ -216,10 +259,14 @@ class TestVegaBelowOneVolatilityPoint:
         assert np.median(errors) > 0.2
         assert errors.max() > 100.0
 
-    def test_vega_from_one_point_up_is_the_numerical_vega_of_vollib(self, model, upstream):
-        contracts = self.carried(model, self.contracts((self.one_point, np.nextafter(self.one_point, 1.0), 0.02, 0.3)))
-        vegas = VectorizedCalls.greek(model, "vega", contracts)
-        assert_allclose(vegas, upstream.numerical_greeks(model, "vega", contracts), rtol=1e-8, atol=1e-11)
+    def test_the_numerical_vega_of_vollib_is_off_from_one_point_up_too(self, model, upstream):
+        """A move of one point is wide for low volatilities and for strikes away from the money."""
+        contracts = self.carried(model, self.contracts((self.one_point, 0.02, 0.05, 0.15)))
+        expected = ClosedForm.vega(model, contracts)
+        errors = np.abs(upstream.numerical_greeks(model, "vega", contracts) - expected) / expected
+        assert np.median(errors) > 0.01
+        assert errors.max() > 10.0
+        assert_allclose(VectorizedCalls.greek(model, "vega", contracts), expected, rtol=1e-5, atol=0.0)
 
     def test_no_and_negative_volatility_keep_the_move_of_one_point(self, model, upstream):
         contracts = self.carried(model, self.contracts((0.0, -0.005, -0.5)))

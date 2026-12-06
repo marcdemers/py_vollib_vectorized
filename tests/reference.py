@@ -81,12 +81,30 @@ class UpstreamReference:
         return np.array(values)
 
     @classmethod
+    def volatility_finite_differences(cls, model, contracts):
+        """
+        Vega as central differences of vollib's scalar price, scaled to one volatility point (0.01).
+
+        The volatility moves by 1/4096 of itself. A volatility of zero or less, below 1e-300, infinite or
+        missing moves by one point, as in vollib's own numerical vega.
+        """
+        values = []
+        for contract in contracts.itertuples():
+            sigma = contract.sigma
+            move = sigma / 4096.0 if 1e-300 <= sigma < np.inf else 0.01
+            up, down = (cls.price(model, contract, sigma=sigma + shift) for shift in (move, -move))
+            values.append((up - down) * (0.005 / move))
+        return np.array(values)
+
+    @classmethod
     def greeks(cls, model, name, contracts):
         """The value `py_vollib_vectorized` documents for each greek of contracts that have not expired."""
         if name in ("delta", "gamma"):
             return cls.spot_finite_differences(model, name, contracts)
         if name == "theta":
             return cls.one_day_decays(model, contracts)
+        if name == "vega":
+            return cls.volatility_finite_differences(model, contracts)
         return cls.numerical_greeks(model, name, contracts)
 
     @classmethod
@@ -155,9 +173,9 @@ class ContractGrid:
     @staticmethod
     def low_volatilities():
         """
-        Calls and puts around the money whose volatility is below one volatility point, where vega moves
-        the volatility by a share of itself, and on the other sides of that range: no, negative and
-        missing volatility, and one point or more.
+        Calls and puts around the money whose volatility is below one volatility point, and on the other
+        sides of that range: no, negative and missing volatility, and one point or more. Vega moves every
+        volatility from 1e-300 up by a share of itself.
         """
         below_one_point = (5e-324, 1e-300, 1e-6, 0.0005, 0.005, 0.00923, np.nextafter(0.01, 0.0))
         rows = [

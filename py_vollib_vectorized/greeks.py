@@ -78,8 +78,8 @@ def theta(flag, S, K, t, r, sigma, q=None, *,  model="black_scholes", return_as=
 def vega(flag, S, K, t, r, sigma, q=None, *, model="black_scholes", return_as="dataframe", dtype=np.float64):
     """
     Return the vega of a contract, as specified by the pricing model `model`.
-    Vega is the change of the price for one volatility point (0.01): half the difference of the prices one point above and one point below `sigma`.
-    A volatility below one point moves by 1/4096 of itself instead, and the difference is scaled to one point.
+    Vega is the change of the price for one volatility point (0.01): the difference of the prices just above and just below `sigma`, which moves by 1/4096 of itself, scaled to one point.
+    vollib moves the volatility by one point up and down instead, which prices at a negative volatility below one point, and is too wide for low volatilities and for strikes away from the money: it is off by more than 1% for most contracts away from the money with a volatility below 5%.
     Broadcasting is applied on the inputs.
 
     :param flag: For each contract, this should be specified as `c` or `call` for a call option and `p` or `put` for a put option (in any letter case), or as 1 and -1.
@@ -103,9 +103,9 @@ def vega(flag, S, K, t, r, sigma, q=None, *, model="black_scholes", return_as="d
     >>> r = .2
     >>> sigma = .2
     >>> vollib.black_scholes.greeks.numerical.vega(flag, S, K, t, r, sigma, return_as='numpy')
-    array([0.16892575, 0.0928379 ])
+    array([0.16892925, 0.09291924])
     >>> py_vollib_vectorized.vectorized_vega(flag, S, K, t, r, sigma, model='black_scholes', return_as='numpy')  # equivalent
-    array([0.16892575, 0.0928379 ])
+    array([0.16892925, 0.09291924])
     """
     return Vega.evaluate(flag, S, K, t, r, sigma, q, model, return_as, dtype)
 

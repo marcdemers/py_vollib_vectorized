@@ -44,7 +44,7 @@ def all_greeks(flag: IntoExpr, S: IntoExpr, K: IntoExpr, t: IntoExpr, r: IntoExp
     >>> df = pl.DataFrame({"flag": ["c", "p"], "S": [95.0, 95.0], "K": [100.0, 90.0]})
     >>> greeks = df.select(pvp.all_greeks("flag", "S", "K", 0.2, 0.2, 0.2)).unnest("greeks")
     >>> greeks.select(pl.all().round(6)).to_dicts()
-    [{'delta': 0.467506, 'gamma': 0.046795, 'theta': -0.0459, 'rho': 0.083035, 'vega': 0.168926}, {'delta': -0.136447, 'gamma': 0.025739, 'theta': -0.005335, 'rho': -0.027151, 'vega': 0.092838}]
+    [{'delta': 0.467506, 'gamma': 0.046795, 'theta': -0.0459, 'rho': 0.083035, 'vega': 0.168929}, {'delta': -0.136447, 'gamma': 0.025739, 'theta': -0.005335, 'rho': -0.027151, 'vega': 0.092919}]
     """
     return AllGreeks.expression([flag, S, K, t, r, sigma], q, model, parallel)
 

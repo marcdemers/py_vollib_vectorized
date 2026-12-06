@@ -9,6 +9,10 @@
   That price warned "Found Above Maximum Price contracts", and `on_error="raise"` raised `PriceIsAboveMaximum` for the whole call.
   The contract has no implied volatility and stays NaN, now without a warning or an error.
   A price above or below its value is still reported, and contracts with an underlying price and a strike above 0 are checked as before.
+- The patched Black functions of `vollib` take their arguments by the names that `vollib` gives them.
+  `vollib` calls the underlying price of the Black model `F` and the price of its implied volatility `discounted_option_price`, where the vectorized functions call them `S` and `price`.
+  After the import, a call such as `vollib.black.greeks.numerical.delta(flag="c", F=100, K=95, t=0.5, r=0.02, sigma=0.25)` raised `TypeError`, and so did `vollib.black.implied_volatility.implied_volatility` with `discounted_option_price=`.
+  The patched functions now take both names, and show the names of `vollib` in their representation and in their signature, which `help()` and editors read.
 
 ## 1.0.0 (2026-11-30)
 

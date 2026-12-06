@@ -102,7 +102,11 @@ def _check_below_and_above_intrinsic(Ks, Fs, qs, prices, on_error):
     _max_price[qs > 0] = Fs[qs > 0]
 
     _below_intrinsic = prices < _intrinsic
-    _above_max_price = prices >= _max_price
+    # A price at the maximum has no implied volatility. A contract whose underlying price or strike is not positive
+    # has no time value: its maximum is also its intrinsic value, and a price at it is its value, not above it.
+    # The exemption reads the inputs, not the two bounds, which also round to the same number for a positive strike
+    # or underlying price that is tiny next to the other.
+    _above_max_price = (prices >= _max_price) & ((prices > _intrinsic) | ((Ks > 0) & (Fs > 0)))
     _report_invalid_contracts(_below_intrinsic, "Below Intrinsic", PriceIsBelowIntrinsic, on_error)
     _report_invalid_contracts(_above_max_price, "Above Maximum Price", PriceIsAboveMaximum, on_error)
 

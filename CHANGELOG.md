@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The implied volatility functions no longer report the value of a contract without time value as a price above its maximum.
+  With an underlying price or a strike that is not positive, the intrinsic value of a contract is also its maximum price: 0 for a call on an underlying at 0 or a put struck at 0, the underlying price for a call struck at 0.
+  That price warned "Found Above Maximum Price contracts", and `on_error="raise"` raised `PriceIsAboveMaximum` for the whole call.
+  The contract has no implied volatility and stays NaN, now without a warning or an error.
+  A price above or below its value is still reported, and contracts with an underlying price and a strike above 0 are checked as before.
+
 ## 1.0.0 (2026-11-30)
 
 The first release since 0.1.1.
